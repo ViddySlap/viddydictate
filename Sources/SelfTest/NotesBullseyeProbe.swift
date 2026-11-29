@@ -144,7 +144,7 @@ extension NotesProbe {
         let c1ControllerSrc = sourceDictationController
         let inPlaceBody = sourceSlice(c1ControllerSrc,
                                       from: "func landInPlaceTransform(",
-                                      to: "// MARK: lifecycle")
+                                      to: "/// The coordinator's conformance to the one-shot decompose seam")
         let finalizeBody = sourceSlice(c1ControllerSrc,
                                        from: "func finalize(delivered:",
                                        to: "private func deliverPushToTalk(")
@@ -636,7 +636,7 @@ extension NotesProbe {
         // stale note-delivery undo id even when the mode itself does not wire a new foreign pendingUndo.
         let landInPlaceBody = sourceSlice(controllerSrc,
                                           from: "func landInPlaceTransform(",
-                                          to: "// MARK: lifecycle")
+                                          to: "/// The coordinator's conformance to the one-shot decompose seam")
         check("take controls: in-place landing clears stale note undo ownership",
               !landInPlaceBody.isEmpty
               && landInPlaceBody.contains("self.pendingUndo = self.makePendingUndo(")
@@ -807,7 +807,7 @@ extension NotesProbe {
         let beginBody = landBody(dictSource, "func beginRecording()")
         let toggleBody = landBody(dictSource, "private func toggleBullseye()")
         let notesBody = landBody(dictSource, "private func notes()")
-        let refreshBody = landBody(dictSource, "private func refreshBullseyeIndicator()")
+        let refreshBody = landBody(dictSource, "func refreshBullseyeIndicator()")
 
         // 13g-i. the route table: OFF always lands live, ON lands pinned (with a captured field) or pinned with
         // no target to land in.
