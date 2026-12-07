@@ -1,6 +1,6 @@
 import AppKit
 
-/// VDHIDE slice 1, part of the settings-defaults selftest. The Deck is always a pinned fake, so no row
+/// VDHIDE slices 1 and 2, part of the settings-defaults selftest. The Deck is always a pinned fake, so no row
 /// asks the real helper. Waits run the main run loop, which is where poll results and the observer land.
 enum CaptureExclusionSelfTest {
     private static let key = "hideHUDFromCapture"
@@ -479,20 +479,28 @@ enum CaptureExclusionSelfTest {
         let sources = root.appendingPathComponent("Sources")
         let product = (FileManager.default.enumerator(atPath: sources.path)?.compactMap { $0 as? String } ?? [])
             .filter { $0.hasSuffix(".swift") && !$0.hasPrefix("SelfTest/") }.sorted()
-        let forbidden = ["CaptureExclusion\\s*\\.\\s*register\\b", "\\bdeckReader\\s*=(?!=)"]
+        // One call in the shared panel helper and one in each of the six inline setups. Where each call
+        // sits, and which variable it names, is `CaptureInventorySelfTest`'s job.
+        let registering = ["App/DictionaryAddPanel.swift", "App/HUDPanel.swift", "App/InfoPill.swift",
+                           "App/ModeBadge.swift", "App/PasteTargetMarker.swift", "App/Phosphor.swift",
+                           "App/RecentDictationsPanel.swift"]
+        var registrations: [String] = []
+        var reassigning: [String] = []
         var unread = 0
-        let offenders = product.filter { path in
+        for path in product {
             guard let text = try? String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8) else {
                 unread += 1
-                return false
+                continue
             }
             let bare = text.replacingOccurrences(of: "(?m)(^|[ \\t])//.*$", with: "$1", options: .regularExpression)
-            return forbidden.contains { bare.range(of: $0, options: .regularExpression) != nil }
+            let calls = bare.matches("CaptureExclusion\\s*\\.\\s*register\\b")
+            registrations += Array(repeating: path, count: calls)
+            if bare.matches("\\bdeckReader\\s*=(?!=)") > 0 { reassigning.append(path) }
         }
-        reporter.record("hide capture: no product source registers a window or reassigns deckReader",
+        reporter.record("hide capture: product registers exactly the seven setups and never reassigns deckReader",
                         product.contains("App/CaptureExclusion.swift") && product.contains("App/AppDelegate.swift")
-                            && unread == 0 && offenders.isEmpty,
-                        "files=\(product.count) offenders=\(offenders)")
+                            && unread == 0 && registrations == registering && reassigning.isEmpty,
+                        "files=\(product.count) registrations=\(registrations) reassigning=\(reassigning)")
 
         let helper = code("Sources/App/CaptureExclusion.swift")
         reporter.record("hide capture: the poll repeats on the 2 s pollInterval",
@@ -510,5 +518,15 @@ enum CaptureExclusionSelfTest {
                                 "static var deckReader: () -> DeckMicModel.Signal? = DeckMicSignal.read\n"))
         reporter.record("hide capture: the helper consults no audio device",
                         !helper.isEmpty && !helper.contains("AudioDevices") && !helper.contains(".choose("))
+
+        CaptureInventorySelfTest.run(reporter, root: root)
+    }
+}
+
+private extension String {
+    /// How many times a regular expression matches.
+    func matches(_ pattern: String) -> Int {
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { return -1 }
+        return expression.numberOfMatches(in: self, range: NSRange(startIndex..., in: self))
     }
 }

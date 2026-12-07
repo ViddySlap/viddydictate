@@ -75,6 +75,7 @@ final class InfoPillPanel: NSObject {
         panel.becomesKeyOnlyIfNeeded = true
         panel.ignoresMouseEvents = true          // passive indicator — chords drive everything
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        CaptureExclusion.register(panel)
 
         container.wantsLayer = true
 

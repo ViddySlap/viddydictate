@@ -239,6 +239,8 @@ enum SelfTestManifestFlag: String, CaseIterable {
     case whisperAdvancedRender = "--whisper-advanced-render"
     case codexCatalogLatchStress = "--codex-catalog-latch-stress"
     case syntheticKeySelftest = "--synthetic-key-selftest"
+    // VDHIDE: the real HUD windows against a real `screencapture -x`. Opt-in GUI tier, NOT run by verify.sh.
+    case captureExclusionProbe = "--capture-exclusion-probe"
 }
 
 // Sub-flags of --history-selftest, NOT manifest flags of their own: the retained-take deadlock repro

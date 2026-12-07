@@ -28,6 +28,7 @@ final class ModeBadgePanel: NSObject {
         panel.becomesKeyOnlyIfNeeded = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        CaptureExclusion.register(panel)
 
         container.wantsLayer = true
         label.font = NSFont(name: Phosphor.font, size: 14) ?? .systemFont(ofSize: 14, weight: .semibold)
@@ -72,6 +73,12 @@ final class ModeBadgePanel: NSObject {
         hideTimer = Timer.scheduledTimer(withTimeInterval: 1.1, repeats: false) { [weak self] _ in
             self?.fadeOut()
         }
+    }
+
+    /// Probe seam for `--capture-exclusion-probe --real-hud`: keep a flashed badge up past its dwell.
+    func suspendExpiryForTesting() {
+        hideTimer?.invalidate()
+        hideTimer = nil
     }
 
     /// Offscreen render seam for `--hud-render`: lay the badge out for `glyph` / `labelText` and return

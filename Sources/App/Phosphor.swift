@@ -226,6 +226,7 @@ enum Phosphor {
         panel.becomesKeyOnlyIfNeeded = true
         panel.ignoresMouseEvents = true   // keyboard-only; focus stays on the user's field
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        CaptureExclusion.register(panel)
     }
 
     /// Apply the rounded phosphor panel-container chrome (dark fill, faint accent border).

@@ -630,6 +630,11 @@ private let selfTestManifestDefinitions: [SelfTestManifestFlag: SelfTestManifest
     .syntheticKeySelftest: .init(tier: .deterministic) { _ in
         SyntheticKeySelfTest.run() ? 0 : 1
     },
+    // Opt-in and deliberately absent from scripts/verify.sh: it covers the primary screen, shows the real HUD
+    // windows with the Deck pinned, and photographs them with `screencapture -x`.
+    .captureExclusionProbe: .init(tier: .gui) { arguments in
+        CaptureExclusionProbe.run(arguments: arguments)
+    },
 ]
 
 let selfTestManifest: [SelfTestManifestEntry] = SelfTestManifestFlag.allCases.map { flag in

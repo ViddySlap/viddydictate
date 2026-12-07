@@ -364,6 +364,7 @@ final class HUDPanel: NSObject, HUDPresenting {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        CaptureExclusion.register(panel)
 
         let root = HUDToastClickView(frame: panel.contentRect(forFrameRect: panel.frame))
         root.wantsLayer = true

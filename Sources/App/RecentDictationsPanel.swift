@@ -62,6 +62,7 @@ final class RecentDictationsPanel: NSPanel {
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         isReleasedWhenClosed = false
+        CaptureExclusion.register(self)
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: Self.panelWidth, height: 120))
         contentView = root

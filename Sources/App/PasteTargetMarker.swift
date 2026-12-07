@@ -83,6 +83,7 @@ final class PasteTargetMarker {
             p.ignoresMouseEvents = true
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             p.contentView = BullseyeView()
+            CaptureExclusion.register(p)
             panel = p
         }
 

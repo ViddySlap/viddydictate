@@ -45,6 +45,7 @@ final class DictionaryAddPanel: NSPanel, NSTextFieldDelegate {
         becomesKeyOnlyIfNeeded = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         isReleasedWhenClosed = false
+        CaptureExclusion.register(self)
 
         let root = NSView(frame: NSRect(x: 0, y: 0, width: Self.panelWidth, height: Self.panelHeight))
         contentView = root
