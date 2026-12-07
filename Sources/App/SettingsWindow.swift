@@ -646,6 +646,7 @@ private final class AppearanceSettingsView: NSView {
     private var sizePreview: HUDSizePreviewView!
     private var colorWell: NSColorWell!
     private var themePreview: ThemePreviewView!
+    private var hideCaptureSwitch: NSSwitch!
 
     init(width: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10))
@@ -706,7 +707,26 @@ private final class AppearanceSettingsView: NSView {
             frame: NSRect(x: 14, y: 78, width: sizeCard.bounds.width - 28, height: 84))
         sizeCard.addSubview(sizePreview)
 
-        frame = NSRect(x: 0, y: 0, width: width, height: sizeCard.frame.maxY + 16)
+        let captureHeaderY = sizeCard.frame.maxY + 16
+        addSubview(sectionHeader("SCREEN CAPTURE", y: captureHeaderY))
+        let captureCard = SettingsSectionKit.card(
+            frame: NSRect(x: L, y: captureHeaderY + 22, width: width - 2 * L, height: 10),
+            identifier: "card.appearance-capture")
+        addSubview(captureCard)
+        hideCaptureSwitch = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22))
+        hideCaptureSwitch.identifier = NSUserInterfaceItemIdentifier("hide-hud-from-capture")
+        hideCaptureSwitch.state = Settings.hideHUDFromCapture ? .on : .off
+        hideCaptureSwitch.target = self
+        hideCaptureSwitch.action = #selector(toggleHideHUDFromCapture)
+        captureCard.addSubview(hideCaptureSwitch)
+        captureCard.addSubview(plainLabel("Hide HUD from screenshots and recordings",
+                                          x: 66, y: 14, w: captureCard.bounds.width - 80, bold: true))
+        let captureHint = hint("Hidden from screenshots and recordings. Still shown while you're in RustDesk on the Steam Deck.",
+                               y: 42, width: captureCard.bounds.width - 28, x: 14)
+        captureCard.addSubview(captureHint)
+        captureCard.frame.size.height = captureHint.frame.maxY + 10
+
+        frame = NSRect(x: 0, y: 0, width: width, height: captureCard.frame.maxY + 16)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -762,6 +782,11 @@ private final class AppearanceSettingsView: NSView {
         Settings.themeColorHex = Phosphor.defaultAccentHex
         colorWell.color = Phosphor.accent
         themePreview?.needsDisplay = true
+    }
+
+    @objc private func toggleHideHUDFromCapture() {
+        Settings.hideHUDFromCapture = (hideCaptureSwitch.state == .on)
+        Log.write("settings: hide-hud-from-capture -> \(Settings.hideHUDFromCapture ? "ON" : "OFF")")
     }
 }
 

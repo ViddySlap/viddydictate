@@ -534,6 +534,32 @@ enum CaptureExclusionSelfTest {
         reporter.record("hide capture: the helper consults no audio device",
                         !helper.isEmpty && !helper.contains("AudioDevices") && !helper.contains(".choose("))
 
+        // The Appearance switch (slice 3).
+        let appearance = slice(code("Sources/App/SettingsWindow.swift"),
+                               from: "private final class AppearanceSettingsView",
+                               to: "enum CodexDeviceCodePresentation")
+        let action = slice(appearance, from: "@objc private func toggleHideHUDFromCapture() {", to: "\n    }")
+            .split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        reporter.record("hide capture: the Appearance switch action writes Settings.hideHUDFromCapture and logs it",
+                        action == [
+                            "Settings.hideHUDFromCapture = (hideCaptureSwitch.state == .on)",
+                            #"Log.write("settings: hide-hud-from-capture -> \(Settings.hideHUDFromCapture ? "ON" : "OFF")")"#,
+                        ]
+                            && count("hideCaptureSwitch.target = self\n", in: appearance) == 1
+                            && count("hideCaptureSwitch.action = #selector(toggleHideHUDFromCapture)\n",
+                                     in: appearance) == 1
+                            && count("captureCard.addSubview(hideCaptureSwitch)\n", in: appearance) == 1)
+        reporter.record("hide capture: the Appearance switch label and hint are the design's text",
+                        count(#"plainLabel("Hide HUD from screenshots and recordings","#, in: appearance) == 1
+                            && count(#"let captureHint = hint("Hidden from screenshots and recordings. "#
+                                     + #"Still shown while you're in RustDesk on the Steam Deck.","#,
+                                     in: appearance) == 1
+                            && count("captureCard.addSubview(captureHint)\n", in: appearance) == 1)
+        reporter.record("hide capture: the Appearance switch starts from Settings.hideHUDFromCapture",
+                        count("hideCaptureSwitch.state = ", in: appearance) == 1
+                            && count("hideCaptureSwitch.state = Settings.hideHUDFromCapture ? .on : .off\n",
+                                     in: appearance) == 1)
+
         CaptureInventorySelfTest.run(reporter, root: root)
     }
 }
