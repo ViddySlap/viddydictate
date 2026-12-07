@@ -445,6 +445,9 @@ tier_deterministic() {
     run_gate deterministic "Codex gate failure diagnostics static source check" \
         python3 "$ROOT/scripts/test-gate-diagnostics.py" || true
 
+    run_gate deterministic "shipped app rejects test-only flags before any defaults or Keychain call" \
+        python3 "$ROOT/scripts/test-shipped-dispatch.py" || true
+
     run_gate deterministic "Whisper tail corpus harness structural selftest" \
         python3 "$ROOT/scripts/proof-tail-clock-corpus.py" --self-test || true
 

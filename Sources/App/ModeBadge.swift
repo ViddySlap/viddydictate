@@ -75,11 +75,13 @@ final class ModeBadgePanel: NSObject {
         }
     }
 
+#if SELFTEST
     /// Probe seam for `--capture-exclusion-probe --real-hud`: keep a flashed badge up past its dwell.
     func suspendExpiryForTesting() {
         hideTimer?.invalidate()
         hideTimer = nil
     }
+#endif
 
     /// Offscreen render seam for `--hud-render`: lay the badge out for `glyph` / `labelText` and return
     /// a bitmap of the composite, WITHOUT leaving the panel on screen or a dismiss timer behind. The

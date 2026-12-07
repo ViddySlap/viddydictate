@@ -278,6 +278,20 @@ NSSetUncaughtExceptionHandler { ex in
 Log.rotateIfNeeded()
 Log.write("=== launch ===")
 
+#if !SELFTEST
+// First, before anything below reads or writes the shipped defaults domain or the Keychain.
+// Risk 2: the shipped app no longer answers these; a stale flag must fail fast, NOT fall through to app.run().
+let flagsMovedToTestBundle = ["--list-selftest-flags"]
+    + SelfTestManifestFlag.allCases.map(\.rawValue)
+    + AudioRetentionDeadlockFlag.allCases.map(\.rawValue)
+    + CloudDrainDeadlockFlag.allCases.map(\.rawValue)
+    + HangWatchdogFlag.allCases.map(\.rawValue)
+if let bad = CommandLine.arguments.first(where: { flagsMovedToTestBundle.contains($0) }) {
+    FileHandle.standardError.write(Data("[viddydictate] \(bad): this test/probe flag moved to build/ViddyDictateTests.app — run it there, not the shipped app\n".utf8))
+    exit(2)
+}
+#endif
+
 if CommandLine.arguments.contains("--emit-theme-css") {
     Settings.registerDefaults()
     print(Phosphor.emitThemeCSS())
@@ -346,17 +360,6 @@ if !CommandLine.arguments.contains(SelfTestManifestFlag.hangWatchdogSelftest.raw
 
 if let entry = selfTestManifest.first(where: { CommandLine.arguments.contains($0.flag) }) {
     exit(entry.handler(CommandLine.arguments))
-}
-#else
-// Risk 2: the shipped app no longer answers these; a stale flag must fail fast, NOT fall through to app.run().
-let flagsMovedToTestBundle = ["--list-selftest-flags"]
-    + SelfTestManifestFlag.allCases.map(\.rawValue)
-    + AudioRetentionDeadlockFlag.allCases.map(\.rawValue)
-    + CloudDrainDeadlockFlag.allCases.map(\.rawValue)
-    + HangWatchdogFlag.allCases.map(\.rawValue)
-if let bad = CommandLine.arguments.first(where: { flagsMovedToTestBundle.contains($0) }) {
-    FileHandle.standardError.write(Data("[viddydictate] \(bad): this test/probe flag moved to build/ViddyDictateTests.app — run it there, not the shipped app\n".utf8))
-    exit(2)
 }
 #endif
 

@@ -111,6 +111,7 @@ enum CaptureExclusionSelfTest {
         checkResultAfterStop(reporter, deck)
         checkRelease(reporter)
         checkSourceShape(reporter)
+        CaptureProbeCoreSelfTest.run(reporter)
     }
 
     private static func pump(_ seconds: TimeInterval) {
@@ -475,7 +476,7 @@ enum CaptureExclusionSelfTest {
                             !$0.isEmpty && !$0.contains("CaptureExclusion")
                         })
 
-        // Every product source. Only line comments are removed: a "/*" in prose must not hide code.
+        // Every product source, as Swift tokens: comments and string text are inert wherever they sit.
         let sources = root.appendingPathComponent("Sources")
         let product = (FileManager.default.enumerator(atPath: sources.path)?.compactMap { $0 as? String } ?? [])
             .filter { $0.hasSuffix(".swift") && !$0.hasPrefix("SelfTest/") }.sorted()
@@ -486,21 +487,35 @@ enum CaptureExclusionSelfTest {
                            "App/RecentDictationsPanel.swift"]
         var registrations: [String] = []
         var reassigning: [String] = []
+        var expirySeam: [String] = []
         var unread = 0
         for path in product {
             guard let text = try? String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8) else {
                 unread += 1
                 continue
             }
-            let bare = text.replacingOccurrences(of: "(?m)(^|[ \\t])//.*$", with: "$1", options: .regularExpression)
-            let calls = bare.matches("CaptureExclusion\\s*\\.\\s*register\\b")
-            registrations += Array(repeating: path, count: calls)
-            if bare.matches("\\bdeckReader\\s*=(?!=)") > 0 { reassigning.append(path) }
+            let tokens = CaptureInventorySelfTest.tokenize(text)
+            let words = tokens.map(\.text)
+            for i in words.indices {
+                if words[i] == "CaptureExclusion" && i + 2 < words.count && words[i + 1] == "."
+                    && words[i + 2] == "register" {
+                    registrations.append(path)
+                }
+                if words[i] == "deckReader" && CaptureInventorySelfTest.assigns(tokens, i) {
+                    reassigning.append(path)
+                }
+                if words[i] == "suspendExpiryForTesting" && !(i > 0 && words[i - 1] == "func") {
+                    expirySeam.append(path)
+                }
+            }
         }
         reporter.record("hide capture: product registers exactly the seven setups and never reassigns deckReader",
                         product.contains("App/CaptureExclusion.swift") && product.contains("App/AppDelegate.swift")
                             && unread == 0 && registrations == registering && reassigning.isEmpty,
                         "files=\(product.count) registrations=\(registrations) reassigning=\(reassigning)")
+        reporter.record("hide capture: no product code calls the badge's expiry seam",
+                        product.contains("App/ModeBadge.swift") && unread == 0 && expirySeam.isEmpty,
+                        "callers=\(expirySeam)")
 
         let helper = code("Sources/App/CaptureExclusion.swift")
         reporter.record("hide capture: the poll repeats on the 2 s pollInterval",
@@ -520,13 +535,5 @@ enum CaptureExclusionSelfTest {
                         !helper.isEmpty && !helper.contains("AudioDevices") && !helper.contains(".choose("))
 
         CaptureInventorySelfTest.run(reporter, root: root)
-    }
-}
-
-private extension String {
-    /// How many times a regular expression matches.
-    func matches(_ pattern: String) -> Int {
-        guard let expression = try? NSRegularExpression(pattern: pattern) else { return -1 }
-        return expression.numberOfMatches(in: self, range: NSRange(startIndex..., in: self))
     }
 }

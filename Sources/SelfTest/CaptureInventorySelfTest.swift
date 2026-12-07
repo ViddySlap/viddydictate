@@ -8,6 +8,9 @@ import Foundation
 /// window subclass; or a constructor call of a window subclass that has no such initializer. A new window
 /// therefore turns this red until someone decides whether it is HUD-type.
 ///
+/// A registration counts only in the same brace block as its construction, with no way out of the block and
+/// no new meaning for the name in between, so it runs whenever the construction does.
+///
 /// Limit: the rules read type names, so an implicit `.init(...)` or a typealias would not be seen.
 enum CaptureInventorySelfTest {
     private enum Coverage {
@@ -52,7 +55,7 @@ enum CaptureInventorySelfTest {
 
     private static let floatingHelper = (file: "Phosphor.swift", scope: "Phosphor.configureFloatingPanel")
 
-    private struct Token {
+    struct Token {
         let text: String
         let line: Int
     }
@@ -63,6 +66,8 @@ enum CaptureInventorySelfTest {
         let function: String
         /// Distinguishes two functions of one name, such as overloads.
         let functionID: Int
+        /// The innermost brace block.
+        let block: Int
         var scope: String { function.isEmpty ? type : "\(type).\(function)" }
     }
 
@@ -70,6 +75,13 @@ enum CaptureInventorySelfTest {
         let file: String
         let tokens: [Token]
         let places: [Place]
+    }
+
+    /// A window subclass, identified by where it is declared and not by its last name alone.
+    private struct Subclass {
+        let file: String
+        /// The enclosing types and the class name, dot separated.
+        let path: String
     }
 
     /// A construction, a registration or a `configureFloatingPanel` call.
@@ -105,14 +117,14 @@ enum CaptureInventorySelfTest {
         var superInits: [(subclass: String, site: Site)] = []
         for source in sources {
             for i in source.tokens.indices where matches(source, i, ["super", ".", "init"]) {
-                let type = source.places[i].type.split(separator: ".").last.map(String.init) ?? ""
-                if subclasses.contains(type) && source.places[i].function == "init" {
-                    superInits.append((type, site(source, i, "self")))
+                let type = source.places[i].type
+                if source.places[i].function == "init"
+                    && subclasses.contains(where: { $0.file == source.file && $0.path == type }) {
+                    superInits.append(("\(source.file) \(type)", site(source, i, "self")))
                 }
             }
         }
         let ownInit = Set(superInits.map(\.subclass))
-        let constructed = Set(["NSPanel", "NSWindow"]).union(subclasses.subtracting(ownInit))
 
         var constructions = superInits.map(\.site)
         var registrations: [Site] = []
@@ -121,18 +133,24 @@ enum CaptureInventorySelfTest {
         for source in sources {
             let tokens = source.tokens
             for i in tokens.indices {
-                if constructed.contains(tokens[i].text)
-                    && (matches(source, i + 1, ["("]) || matches(source, i + 1, [".", "init"])) {
-                    constructions.append(site(source, i, assignee(tokens, i)))
+                if matches(source, i + 1, ["("]) || matches(source, i + 1, [".", "init"]) {
+                    let named = resolve(chain(tokens, endingAt: i), at: source.places[i].type,
+                                        file: source.file, in: subclasses)
+                    // A call of a subclass without its own `super.init` makes the window right there.
+                    let makes = named.isEmpty
+                        ? tokens[i].text == "NSPanel" || tokens[i].text == "NSWindow"
+                        : named.contains { !ownInit.contains("\($0.file) \($0.path)") }
+                    if makes { constructions.append(site(source, i, assignee(tokens, i))) }
                 }
                 if matches(source, i, ["CaptureExclusion", ".", "register"]) {
                     registrations.append(site(source, i, argument(tokens, i + 3)))
                 }
-                if matches(source, i, ["Phosphor", ".", "configureFloatingPanel"]) {
-                    configured.append(site(source, i, argument(tokens, i + 3)))
+                // Every mention but the declaration, so a second, unqualified or unapplied use counts too.
+                if tokens[i].text == "configureFloatingPanel" && !(i > 0 && tokens[i - 1].text == "func") {
+                    configured.append(site(source, i, argument(tokens, i + 1)))
                 }
-                if source.file != "CaptureExclusion.swift" && matches(source, i, ["sharingType", "="])
-                    && !matches(source, i + 2, ["="]) {
+                if source.file != "CaptureExclusion.swift" && tokens[i].text == "sharingType"
+                    && (assigns(tokens, i) || inKeyPath(tokens, i)) {
                     writers.append("\(source.file):\(tokens[i].line)")
                 }
             }
@@ -159,18 +177,32 @@ enum CaptureInventorySelfTest {
         let inHelper = registrations.filter {
             $0.file == floatingHelper.file && $0.place.scope == floatingHelper.scope
         }
+        // Unconditional: in the function's own block, with no way out before it.
+        let helperAlways = inHelper.allSatisfy { call in
+            guard let source = sources.first(where: { $0.file == call.file }) else { return false }
+            return call.place.block == call.place.functionID
+                && runsThrough(source.tokens, from: call.place.functionID, to: call.index, name: call.name)
+        }
         reporter.record("capture inventory: configureFloatingPanel registers its panel",
-                        inHelper.map(\.name) == ["panel"], "found=\(inHelper.map(\.label))")
+                        inHelper.map(\.name) == ["panel"] && helperAlways, "found=\(inHelper.map(\.label))")
+
+        let floating = table.filter { $0.coverage == .floating }.map { "\($0.file) \($0.scope)" }.sorted()
+        let helperCalls = configured.map { "\($0.file) \($0.place.scope)" }.sorted()
+        reporter.record("capture inventory: configureFloatingPanel is used exactly by the five floating rows",
+                        floating.count == 5 && helperCalls == floating,
+                        "found=\(configured.count) \(helperCalls == floating ? "" : "\(helperCalls)")")
 
         // One call covers one construction, so two windows made in one function need two calls.
         var used = Set<String>()
         for row in table where row.coverage != .notHUD {
             let calls = row.coverage == .floating ? configured : registrations
             let uncovered = found(row).filter { c in
-                guard let call = calls.first(where: {
-                    $0.file == c.file && $0.place.functionID == c.place.functionID && $0.index > c.index
-                        && $0.name == c.name && !used.contains("\($0.file) \($0.index)")
-                }) else { return true }
+                guard let source = sources.first(where: { $0.file == c.file }),
+                      let call = calls.first(where: {
+                          $0.file == c.file && $0.place.block == c.place.block && $0.index > c.index
+                              && $0.name == c.name && !used.contains("\($0.file) \($0.index)")
+                              && runsThrough(source.tokens, from: c.index, to: $0.index, name: c.name)
+                      }) else { return true }
                 used.insert("\(call.file) \(call.index)")
                 return false
             }
@@ -205,33 +237,101 @@ enum CaptureInventorySelfTest {
              name: name)
     }
 
+    /// `A.B.name` as written, for the identifier at `index`.
+    private static func chain(_ tokens: [Token], endingAt index: Int) -> String {
+        var parts = [tokens[index].text]
+        var i = index
+        while i >= 2 && tokens[i - 1].text == "." && isName(tokens[i - 2].text) {
+            parts.insert(tokens[i - 2].text, at: 0)
+            i -= 2
+        }
+        return parts.joined(separator: ".")
+    }
+
+    private static func isName(_ text: String) -> Bool {
+        text.first.map { $0 == "_" || $0.isLetter } ?? false
+    }
+
+    /// The declarations `name` can mean inside the type `scope`: the innermost level that has one, and
+    /// there this file's before another's.
+    private static func resolve(_ name: String, at scope: String, file: String,
+                                in declared: [Subclass]) -> [Subclass] {
+        var outer = scope.split(separator: ".").map(String.init)
+        while true {
+            let path = (outer + [name]).joined(separator: ".")
+            let found = declared.filter { $0.path == path }
+            if !found.isEmpty {
+                let here = found.filter { $0.file == file }
+                return here.isEmpty ? found : here
+            }
+            if outer.isEmpty { return [] }
+            outer.removeLast()
+        }
+    }
+
     /// Classes that inherit from a window class, through any number of steps.
-    private static func windowSubclasses(_ sources: [Source]) -> Set<String> {
-        var declared: [(name: String, inherits: [String])] = []
+    private static func windowSubclasses(_ sources: [Source]) -> [Subclass] {
+        var declared: [(item: Subclass, scope: String, inherits: [String])] = []
         for source in sources {
             let tokens = source.tokens
-            for i in tokens.indices where tokens[i].text == "class" && i + 2 < tokens.count {
+            for i in tokens.indices where tokens[i].text == "class" && i + 2 < tokens.count
+                && !["func", "var", "let"].contains(tokens[i + 1].text) {
                 var j = i + 2
                 while j < tokens.count && tokens[j].text != ":" && tokens[j].text != "{" { j += 1 }
                 var inherits: [String] = []
                 while j < tokens.count && tokens[j].text != "{" {
-                    inherits.append(tokens[j].text)
+                    if isName(tokens[j].text) && tokens[j + 1].text != "." {
+                        inherits.append(chain(tokens, endingAt: j))
+                    }
                     j += 1
                 }
-                declared.append((tokens[i + 1].text, inherits))
+                let scope = source.places[i].type
+                let path = scope.isEmpty ? tokens[i + 1].text : "\(scope).\(tokens[i + 1].text)"
+                declared.append((Subclass(file: source.file, path: path), scope, inherits))
             }
         }
-        var found: Set<String> = []
+        var found: [Subclass] = []
         var grew = true
         while grew {
             grew = false
-            for item in declared where !found.contains(item.name)
-                && item.inherits.contains(where: { $0 == "NSPanel" || $0 == "NSWindow" || found.contains($0) }) {
-                found.insert(item.name)
+            for entry in declared where !found.contains(where: {
+                $0.file == entry.item.file && $0.path == entry.item.path
+            }) && entry.inherits.contains(where: {
+                ["NSPanel", "NSWindow", "AppKit.NSPanel", "AppKit.NSWindow"].contains($0)
+                    || !resolve($0, at: entry.scope, file: entry.item.file, in: found).isEmpty
+            }) {
+                found.append(entry.item)
                 grew = true
             }
         }
         return found
+    }
+
+    /// Is the token at `index` followed by an assignment (and not by `==`)?
+    static func assigns(_ tokens: [Token], _ index: Int) -> Bool {
+        var i = index + 1
+        while i < tokens.count && tokens[i].text == ")" { i += 1 }
+        return i < tokens.count && tokens[i].text == "="
+            && !(i + 1 < tokens.count && tokens[i + 1].text == "=")
+    }
+
+    /// Is the property at `index` named by a key path (`\.name`, `\Type.name`)? Any of them can be the
+    /// target of a write, so each counts as one.
+    private static func inKeyPath(_ tokens: [Token], _ index: Int) -> Bool {
+        var i = index - 1
+        guard i >= 0, tokens[i].text == "." else { return false }
+        while i >= 0 && (isName(tokens[i].text) || [".", "?", "!"].contains(tokens[i].text)) { i -= 1 }
+        return i >= 0 && tokens[i].text == "\\"
+    }
+
+    /// Between two tokens of one block: nothing leaves early and `name` is not declared or assigned again.
+    private static func runsThrough(_ tokens: [Token], from: Int, to: Int, name: String) -> Bool {
+        ((from + 1)..<to).allSatisfy { i in
+            if ["return", "throw", "break", "continue"].contains(tokens[i].text) { return false }
+            guard tokens[i].text == name else { return true }
+            let previous = tokens[i - 1].text
+            return previous != "let" && previous != "var" && (previous == "." || !assigns(tokens, i))
+        }
     }
 
     /// The variable a construction at `index` is assigned to, or "" if it is not assigned.
@@ -261,7 +361,7 @@ enum CaptureInventorySelfTest {
 
     /// Identifiers and single punctuation marks, with comments and string contents dropped. Code inside
     /// a string interpolation is kept.
-    private static func tokenize(_ text: String) -> [Token] {
+    static func tokenize(_ text: String) -> [Token] {
         let c = Array(text.unicodeScalars)
         var tokens: [Token] = []
         var i = 0
@@ -342,7 +442,8 @@ enum CaptureInventorySelfTest {
         func current() -> Place {
             let type = stack.filter { $0.isType }.map(\.name).joined(separator: ".")
             let inner = stack.reversed().prefix { !$0.isType }.first { !$0.name.isEmpty }
-            return Place(type: type, function: inner?.name ?? "", functionID: inner?.id ?? -1)
+            return Place(type: type, function: inner?.name ?? "", functionID: inner?.id ?? -1,
+                         block: stack.last?.id ?? -1)
         }
         for (i, token) in tokens.enumerated() {
             result.append(current())
