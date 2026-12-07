@@ -13,6 +13,12 @@ enum FeatureTourKeyboardSelfTest {
         checkUnplaced(r)
         checkPaint(r)
         checkGeometry(r)
+        checkKeyCodes(r)
+        checkRowOrder(r)
+        checkPages(r)
+        checkPlacedWakeup(r)
+        checkShiftWakeups(r)
+        checkDoubledCap(r)
     }
 
     // MARK: - Helpers
@@ -220,6 +226,11 @@ enum FeatureTourKeyboardSelfTest {
         r.record("a Left Shift wakeup on a Shift chord draws one HOLD arrow",
                  shiftWakeup.map { K.paint(item: $0, phase: .hold).arrows == [Arrow(word: .hold, place: .leftShift)] }
                     == true)
+        r.record("a Left Shift wakeup on a Shift chord names that one hold once",
+                 shiftWakeup?.caption == "Hold left shift, tap H, let go"
+                    && shiftWakeup.map { keys($0, hold: [.leftShift], tap: .h)
+                        && K.paint(item: $0, phase: .letGo).arrows == [Arrow(word: .up, place: .leftShift)] } == true,
+                 shiftWakeup?.caption ?? "no item")
     }
 
     // MARK: - Geometry
@@ -252,5 +263,247 @@ enum FeatureTourKeyboardSelfTest {
                      abs(size.height - height) <= 2 && size.width <= 340,
                      String(format: "%.2f x %.2f", Double(size.width), Double(size.height)))
         }
+    }
+
+    // MARK: - Independent expectations
+
+    /// macOS's virtual key codes by physical US ANSI cap (`kVK_*`), written out here apart from the view's table.
+    private static let virtualCodes: [(KeyPlace, Int64)] = [
+        (.a, 0x00), (.s, 0x01), (.d, 0x02), (.f, 0x03), (.h, 0x04), (.g, 0x05), (.z, 0x06), (.x, 0x07), (.c, 0x08),
+        (.v, 0x09), (.b, 0x0B), (.q, 0x0C), (.w, 0x0D), (.e, 0x0E), (.r, 0x0F), (.y, 0x10), (.t, 0x11), (.one, 0x12),
+        (.two, 0x13), (.three, 0x14), (.four, 0x15), (.six, 0x16), (.five, 0x17), (.equal, 0x18), (.nine, 0x19),
+        (.seven, 0x1A), (.minus, 0x1B), (.eight, 0x1C), (.zero, 0x1D), (.rightBracket, 0x1E), (.o, 0x1F), (.u, 0x20),
+        (.leftBracket, 0x21), (.i, 0x22), (.p, 0x23), (.returnKey, 0x24), (.l, 0x25), (.j, 0x26), (.quote, 0x27),
+        (.k, 0x28), (.semicolon, 0x29), (.backslash, 0x2A), (.comma, 0x2B), (.slash, 0x2C), (.n, 0x2D), (.m, 0x2E),
+        (.period, 0x2F), (.tab, 0x30), (.space, 0x31), (.grave, 0x32), (.delete, 0x33), (.esc, 0x35),
+        (.capsLock, 0x39), (.f5, 0x60), (.f6, 0x61), (.f7, 0x62), (.f3, 0x63), (.f8, 0x64), (.f9, 0x65),
+        (.f11, 0x67), (.f10, 0x6D), (.f12, 0x6F), (.f4, 0x76), (.f2, 0x78), (.f1, 0x7A), (.leftArrow, 0x7B),
+        (.rightArrow, 0x7C), (.downArrow, 0x7D), (.upArrow, 0x7E),
+    ]
+
+    private static func checkKeyCodes(_ r: SelfTestReporter) {
+        let wrong = (0...Int64(127)).filter { code in
+            K.place(for: .regular(keyCode: code, label: "")) != virtualCodes.first { $0.1 == code }?.0
+        }
+        r.record("each virtual key code lands on its own physical cap, and no other code lands anywhere",
+                 wrong.isEmpty, wrong.map { "\($0)" }.joined(separator: ","))
+    }
+
+    /// The US ANSI rows, left to right. The bottom row's up arrow stands for the stacked up and down column.
+    private static let ansiRows: [[KeyPlace]] = [
+        [.esc, .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12],
+        [.grave, .one, .two, .three, .four, .five, .six, .seven, .eight, .nine, .zero, .minus, .equal, .delete],
+        [.tab, .q, .w, .e, .r, .t, .y, .u, .i, .o, .p, .leftBracket, .rightBracket, .backslash],
+        [.capsLock, .a, .s, .d, .f, .g, .h, .j, .k, .l, .semicolon, .quote, .returnKey],
+        [.leftShift, .z, .x, .c, .v, .b, .n, .m, .comma, .period, .slash, .rightShift],
+        [.fn, .leftControl, .leftOption, .leftCommand, .space, .rightCommand, .rightOption, .rightControl,
+         .leftArrow, .upArrow, .rightArrow],
+    ]
+
+    private static func checkRowOrder(_ r: SelfTestReporter) {
+        for unit in [K.unit, K.smallUnit] {
+            let rects = K.keyRects(unit: unit)
+            var wrong: [String] = []
+            var above = -CGFloat.infinity
+            for (index, row) in ansiRows.enumerated() {
+                let caps = row.compactMap { rects[$0] }
+                guard caps.count == row.count, let top = caps.first?.minY else {
+                    wrong.append("row \(index) incomplete")
+                    continue
+                }
+                if top <= above { wrong.append("row \(index) not below the one before") }
+                above = top
+                for (place, cap) in zip(row, caps) where abs(cap.minY - top) > 0.001 {
+                    wrong.append("\(place.rawValue) off its row")
+                }
+                for (column, pair) in zip(caps, caps.dropFirst()).enumerated() where pair.0.maxX > pair.1.minX {
+                    wrong.append("\(row[column + 1].rawValue) out of order")
+                }
+            }
+            r.record("the caps sit in US ANSI row and column order at \(Int(unit)) pt", wrong.isEmpty,
+                     wrong.joined(separator: ", "))
+
+            let stacked: Bool
+            if let up = rects[.upArrow], let down = rects[.downArrow], let left = rects[.leftArrow],
+               let right = rects[.rightArrow] {
+                stacked = abs(up.minX - down.minX) < 0.001 && abs(up.width - down.width) < 0.001
+                    && up.maxY <= down.minY && abs(up.minY - left.minY) < 0.001
+                    && abs(down.maxY - left.maxY) < 0.001 && left.maxX <= down.minX && down.maxX <= right.minX
+            } else {
+                stacked = false
+            }
+            r.record("up is stacked over down between left and right at \(Int(unit)) pt", stacked)
+        }
+    }
+
+    /// Every page's items, in order, by id.
+    private static let pageIDs: [(String, [String])] = [
+        ("welcome", ["wakeup"]),
+        ("permissions", []),
+        ("dictation", ["wakeup", "lock", "cancel", "undo", "dictionary", "history", "recentDictations"]),
+        ("bullseye", ["wakeup", "bullseyeToggle"]),
+        ("cleanup", ["wakeup", "cleanupToggle", "levelUp", "levelDown"]),
+        ("ask-back", ["wakeup", "cleanupSelection"]),
+        ("providers", []),
+        ("local-models", []),
+        ("selection", ["wakeup", "cleanupSelection", "email"]),
+        ("web-answers", ["wakeup", "searchLocal", "searchGemini"]),
+        ("sticky-notes", ["wakeup", "notes"]),
+        ("skills", []),
+        ("staying-current", []),
+    ]
+
+    /// What one command's chord should be: row label, tapped cap, the key's name, and whether Shift is held too.
+    private typealias Chord = (label: String, tap: KeyPlace, name: String, shift: Bool)
+
+    private static let defaultChords: [String: Chord] = [
+        "lock": ("Lock / latch", .space, "Space", false),
+        "cancel": ("Cancel the take", .esc, "Esc", false),
+        "undo": ("Undo", .z, "Z", false),
+        "dictionary": ("Dictionary", .d, "D", false),
+        "history": ("History", .h, "H", true),
+        "recentDictations": ("Recent dictations", .h, "H", false),
+        "bullseyeToggle": ("Bullseye toggle", .b, "B", false),
+        "cleanupToggle": ("Cleanup toggle", .slash, "?", false),
+        "levelUp": ("Level up", .equal, "=", false),
+        "levelDown": ("Level down", .minus, "-", false),
+        "cleanupSelection": ("Cleanup selection", .p, "P", false),
+        "email": ("Email", .m, "M", false),
+        "searchLocal": ("Search (local)", .l, "L", false),
+        "searchGemini": ("Search (Gemini)", .g, "G", false),
+        "notes": ("Sticky notes", .n, "N", false),
+    ]
+
+    /// Every command moved off its default, no two on one key (History and Recent share J as they share H).
+    private static let reboundKeys: [(HotkeyCommand, Int64, String, KeyPlace, Bool)] = [
+        (.lock, 40, "K", .k, false), (.undo, 7, "X", .x, false), (.dictionary, 3, "F", .f, false),
+        (.history, 38, "J", .j, true), (.recentDictations, 38, "J", .j, false), (.bullseyeToggle, 9, "V", .v, false),
+        (.cleanupToggle, 47, ".", .period, false), (.levelUp, 30, "]", .rightBracket, false),
+        (.levelDown, 33, "[", .leftBracket, false), (.cleanupSelection, 31, "O", .o, false),
+        (.email, 14, "E", .e, false), (.searchLocal, 41, ";", .semicolon, false),
+        (.searchGemini, 17, "T", .t, false), (.notes, 32, "U", .u, false),
+    ]
+
+    private static let leftCommand = KeySpec.modifier(mask: 0x08, label: "left \u{2318}")
+    private static let shiftK = KeySpec.regular(keyCode: 40, label: "\u{21E7}K", shift: true)
+
+    private static func expected(page: String, ids: [String], wakeup: KeyPlace, name: String,
+                                 chords: [String: Chord]) -> [ChordItem] {
+        ids.map { id in
+            if id == "wakeup" {
+                let asks = page == "ask-back"
+                return ChordItem(id: id, label: "Dictation wakeup \u{2014} hold to dictate",
+                                 holds: asks ? [] : [wakeup], tap: asks ? wakeup : nil, talk: !asks,
+                                 caption: asks ? "Tap \(name) once for the first answer, twice for the second; "
+                                     + "hold it to say your own" : "Hold \(name), talk, let go",
+                                 drawable: true)
+            }
+            let chord = chords[id] ?? ("no expectation", .fn, "-", false)
+            return ChordItem(id: id, label: chord.label, holds: chord.shift ? [wakeup, .leftShift] : [wakeup],
+                             tap: chord.tap, talk: false,
+                             caption: "Hold \(name)\(chord.shift ? " and Shift" : ""), tap \(chord.name), let go",
+                             drawable: true)
+        }
+    }
+
+    /// The pages' items on `bound` that differ from the expectation, whole item against whole item.
+    private static func mismatches(_ bound: HotkeyMap, wakeup: KeyPlace, name: String,
+                                   chords: [String: Chord]) -> [String] {
+        var wrong: [String] = []
+        for (page, ids) in pageIDs {
+            let want = expected(page: page, ids: ids, wakeup: wakeup, name: name, chords: chords)
+            let got = items(page, bound)
+            if got.count != want.count { wrong.append("\(page): \(got.count) items") }
+            for (actual, wanted) in zip(got, want) where actual != wanted {
+                wrong.append("\(page)/\(actual.id) \(describe(actual)) \(actual.caption)")
+            }
+        }
+        return wrong
+    }
+
+    private static func checkPages(_ r: SelfTestReporter) {
+        let actualIDs = FeatureTour.pages.map { "\($0.id): " + items($0.id).map(\.id).joined(separator: " ") }
+        r.record("every page has exactly its chord items, with one Cancel after Lock on Dictation",
+                 actualIDs == pageIDs.map { "\($0.0): " + $0.1.joined(separator: " ") },
+                 actualIDs.joined(separator: " | "))
+
+        var rebound = map(wakeup: leftCommand)
+        var reboundChords = ["cancel": defaultChords["cancel"]!]
+        for (command, code, name, place, shift) in reboundKeys {
+            rebound.assign(.regular(keyCode: code, label: shift ? "\u{21E7}" + name : name, shift: shift),
+                           to: .command(command))
+            reboundChords[command.rawValue] = (command.label, place, name, shift)
+        }
+        let maps: [(String, HotkeyMap, KeyPlace, String, [String: Chord])] = [
+            ("the default map", .defaults(), .rightOption, "right \u{2325}", defaultChords),
+            ("a rebound map", rebound, .leftCommand, "left \u{2318}", reboundChords),
+        ]
+        for (title, bound, wakeup, name, chords) in maps {
+            let wrong = mismatches(bound, wakeup: wakeup, name: name, chords: chords)
+            r.record("every page's items have the expected caps, labels and captions on \(title)", wrong.isEmpty,
+                     wrong.joined(separator: " | "))
+        }
+    }
+
+    // MARK: - A placed, rebound modifier wakeup
+
+    private static func checkPlacedWakeup(_ r: SelfTestReporter) {
+        let bound = map(wakeup: leftCommand)
+        let talk = item("wakeup", on: "welcome", bound)
+        r.record("a rebound modifier wakeup talks on its own cap, named live",
+                 talk?.caption == "Hold left \u{2318}, talk, let go"
+                    && talk.map { K.paint(item: $0, phase: .tap) } == KeyboardPaint(
+                        holdLit: [.leftCommand], arrows: [Arrow(word: .hold, place: .leftCommand)], talk: true),
+                 describe(talk))
+        let ask = item("wakeup", on: "ask-back", bound)
+        r.record("a rebound modifier wakeup is tapped on its own cap on Ask-back, named live",
+                 ask?.caption == "Tap left \u{2318} once for the first answer, twice for the second; "
+                        + "hold it to say your own"
+                    && ask.map { K.paint(item: $0, phase: .tap) } == KeyboardPaint(
+                        tapLit: [.leftCommand], arrows: [Arrow(word: .tap, place: .leftCommand)]),
+                 describe(ask))
+    }
+
+    // MARK: - A Shift-qualified wakeup
+
+    private static func checkShiftWakeups(_ r: SelfTestReporter) {
+        // The live handler checks the wakeup's key alone, so Shift+K is held and named as K.
+        let bound = map(wakeup: shiftK)
+        let talk = item("wakeup", on: "welcome", bound)
+        r.record("a Shift+K wakeup talks holding K alone",
+                 talk?.caption == "Hold K, talk, let go" && keys(talk, hold: [.k], tap: nil), talk?.caption ?? "-")
+        let ask = item("wakeup", on: "ask-back", bound)
+        r.record("a Shift+K wakeup is tapped as K on Ask-back",
+                 ask?.caption == "Tap K once for the first answer, twice for the second; hold it to say your own"
+                    && keys(ask, hold: [], tap: .k), ask?.caption ?? "-")
+        let cancel = item("cancel", on: "dictation", bound)
+        r.record("a Shift+K wakeup cancels with K and Esc",
+                 cancel?.caption == "Hold K, tap Esc, let go" && keys(cancel, hold: [.k], tap: .esc),
+                 cancel?.caption ?? "-")
+        let wrong = mismatches(bound, wakeup: .k, name: "K", chords: defaultChords)
+        r.record("every chord's hold names and draws a Shift+K wakeup as K", wrong.isEmpty,
+                 wrong.joined(separator: " | "))
+    }
+
+    // MARK: - A tap on a held cap
+
+    private static func checkDoubledCap(_ r: SelfTestReporter) {
+        let blank = KeyboardPaint()
+        func unplayed(_ item: ChordItem?) -> Bool {
+            guard let item else { return false }
+            return !item.drawable && K.Phase.allCases.allSatisfy { K.paint(item: item, phase: $0) == blank }
+                && K.stillPaint(item: item) == blank
+        }
+        let bound = map(wakeup: keyK, [(.lock, shiftK)])
+        let lock = item("lock", on: "dictation", bound)
+        r.record("wakeup K with Lock on Shift+K lights nothing and keeps its row and caption",
+                 unplayed(lock) && lock?.label == "Lock / latch" && lock?.caption == "Hold K and Shift, tap K, let go"
+                    && items("dictation", bound).map(\.id) == items("dictation").map(\.id), describe(lock))
+        r.record("and the page's other chords still draw",
+                 items("dictation", bound).filter { !$0.drawable }.map(\.id) == ["lock"])
+        let esc = map(wakeup: .regular(keyCode: 53, label: "Esc"))
+        let cancel = item("cancel", on: "dictation", esc)
+        r.record("an Esc wakeup can't act out Cancel, which also taps Esc",
+                 unplayed(cancel) && cancel?.caption == "Hold Esc, tap Esc, let go", describe(cancel))
     }
 }

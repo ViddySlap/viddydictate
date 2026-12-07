@@ -72,17 +72,14 @@ enum FeatureTourKeyboard {
 
     static func paint(item: ChordItem, phase: Phase) -> KeyboardPaint {
         var paint = KeyboardPaint()
-        // One unplaced key blanks the whole chord: half a chord would teach the wrong one.
+        // One unplaced or doubled-up key blanks the whole chord: half a chord would teach the wrong one.
         guard item.drawable else { return paint }
-        // A Left Shift wakeup on a Shift chord names one cap twice.
-        var holds: [KeyPlace] = []
-        for place in item.holds where !holds.contains(place) { holds.append(place) }
         switch phase {
         case .idle:
             break
         case .hold, .tap:
-            paint.holdLit = holds
-            paint.arrows = holds.map { KeyboardPaint.Arrow(word: .hold, place: $0) }
+            paint.holdLit = item.holds
+            paint.arrows = item.holds.map { KeyboardPaint.Arrow(word: .hold, place: $0) }
             if phase == .tap {
                 if let tap = item.tap {
                     paint.tapLit = [tap]
@@ -91,7 +88,7 @@ enum FeatureTourKeyboard {
                 paint.talk = item.talk
             }
         case .letGo:
-            paint.arrows = holds.map { KeyboardPaint.Arrow(word: .up, place: $0) }
+            paint.arrows = item.holds.map { KeyboardPaint.Arrow(word: .up, place: $0) }
         }
         return paint
     }
