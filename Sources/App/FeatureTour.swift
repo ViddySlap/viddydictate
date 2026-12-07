@@ -310,11 +310,14 @@ enum FeatureTour {
     private static let drawnShift = KeySpec.modifier(mask: 0x02, label: "Shift")
 
     /// The wakeup as it is held. The live handler checks a regular wakeup's key and never its Shift qualifier
-    /// (`HotkeyMonitor`), so a wakeup captured as Shift+K is held, and named, as K.
+    /// (`HotkeyMonitor`), and a Shift capture stores the shifted character (Shift+1 as !), so the key is named by
+    /// its cap. Named keys keep `KeyNaming`'s name (the space bar's cap is blank), as do keys with no cap.
     private static func heldWakeup(_ map: HotkeyMap) -> KeySpec {
         var key = map.wakeup
-        if key.shift {
-            key.shift = false
+        guard !key.isModifier else { return key }
+        if KeyNaming.specialKeys[key.code] == nil, let place = FeatureTourKeyboard.place(for: key) {
+            key.label = FeatureTourKeyboard.legend(place)
+        } else {
             key.label = unshiftedLabel(key.label)
         }
         return key

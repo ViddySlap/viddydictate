@@ -19,6 +19,8 @@ enum FeatureTourKeyboardSelfTest {
         checkPlacedWakeup(r)
         checkShiftWakeups(r)
         checkDoubledCap(r)
+        checkCapNamedWakeups(r)
+        checkMaskCodeTwins(r)
     }
 
     // MARK: - Helpers
@@ -505,5 +507,50 @@ enum FeatureTourKeyboardSelfTest {
         let cancel = item("cancel", on: "dictation", esc)
         r.record("an Esc wakeup can't act out Cancel, which also taps Esc",
                  unplayed(cancel) && cancel?.caption == "Hold Esc, tap Esc, let go", describe(cancel))
+    }
+
+    // MARK: - A regular wakeup is named by its cap
+
+    private static func checkCapNamedWakeups(_ r: SelfTestReporter) {
+        // US ANSI Shift+1 is stored as the shifted character, but the key held is 1.
+        let bang = KeySpec.regular(keyCode: 18, label: KeyNaming.regularLabel(keyCode: 18, char: "!", shift: true),
+                                   shift: true)
+        let bound = map(wakeup: bang)
+        let talk = item("wakeup", on: "welcome", bound)
+        r.record("a Shift+1 wakeup stored as ! talks holding 1, the cap it lights",
+                 talk?.caption == "Hold 1, talk, let go" && keys(talk, hold: [.one], tap: nil)
+                    && talk.map { K.paint(item: $0, phase: .tap).holdLit } == [.one], talk?.caption ?? "-")
+        let ask = item("wakeup", on: "ask-back", bound)
+        r.record("a Shift+1 wakeup is tapped as 1 on Ask-back",
+                 ask?.caption == "Tap 1 once for the first answer, twice for the second; hold it to say your own"
+                    && keys(ask, hold: [], tap: .one), ask?.caption ?? "-")
+        let cancel = item("cancel", on: "dictation", bound)
+        r.record("a Shift+1 wakeup cancels with 1 and Esc",
+                 cancel?.caption == "Hold 1, tap Esc, let go" && keys(cancel, hold: [.one], tap: .esc),
+                 cancel?.caption ?? "-")
+        let wrong = mismatches(bound, wakeup: .one, name: "1", chords: defaultChords)
+        r.record("every chord's hold names and draws a Shift+1 wakeup as 1", wrong.isEmpty,
+                 wrong.joined(separator: " | "))
+        let other = item("wakeup", on: "welcome", map(wakeup: .regular(keyCode: 12, label: "A")))
+        r.record("an unshifted wakeup is named by its cap too, not its stored character",
+                 other?.caption == "Hold Q, talk, let go" && keys(other, hold: [.q], tap: nil), other?.caption ?? "-")
+        let space = item("wakeup", on: "welcome",
+                         map(wakeup: .regular(keyCode: 49, label: "\u{21E7}Space", shift: true)))
+        r.record("a Shift+Space wakeup is named Space, though its cap is blank",
+                 space?.caption == "Hold Space, talk, let go" && keys(space, hold: [.space], tap: nil),
+                 space?.caption ?? "-")
+    }
+
+    // MARK: - A modifier mask and a key code with the same number
+
+    private static func checkMaskCodeTwins(_ r: SelfTestReporter) {
+        // Left Option's mask and U's key code are both 0x20, on two different caps.
+        let bound = map(wakeup: .modifier(mask: 0x20, label: "left \u{2325}"),
+                        [(.undo, .regular(keyCode: 0x20, label: "U"))])
+        let undo = pageIDs.lazy.compactMap { item("undo", on: $0.0, bound) }.first
+        let frame = undo.map { K.paint(item: $0, phase: .tap) }
+        r.record("a Left Option wakeup with Undo on U holds Left Option and taps U",
+                 keys(undo, hold: [.leftOption], tap: .u) && frame?.holdLit == [.leftOption] && frame?.tapLit == [.u],
+                 describe(undo))
     }
 }

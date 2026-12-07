@@ -68,6 +68,48 @@ enum FeatureTourKeyboard {
         key.isModifier ? modifierMasks[key.code] : keyCodes[key.code]
     }
 
+    /// US ANSI legends.
+    static func legend(_ place: KeyPlace) -> String {
+        switch place {
+        case .grave: return "`"
+        case .one: return "1"
+        case .two: return "2"
+        case .three: return "3"
+        case .four: return "4"
+        case .five: return "5"
+        case .six: return "6"
+        case .seven: return "7"
+        case .eight: return "8"
+        case .nine: return "9"
+        case .zero: return "0"
+        case .minus: return "-"
+        case .equal: return "="
+        case .leftBracket: return "["
+        case .rightBracket: return "]"
+        case .backslash: return "\\"
+        case .capsLock: return "caps"
+        case .semicolon: return ";"
+        case .quote: return "'"
+        case .returnKey: return "return"
+        case .leftShift, .rightShift: return "shift"
+        case .comma: return ","
+        case .period: return "."
+        case .slash: return "/"
+        case .leftControl, .rightControl: return "ctrl"
+        case .leftOption, .rightOption: return "option"
+        case .leftCommand, .rightCommand: return "cmd"
+        case .space: return ""
+        case .leftArrow: return "\u{2190}"
+        case .upArrow: return "\u{2191}"
+        case .downArrow: return "\u{2193}"
+        case .rightArrow: return "\u{2192}"
+        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12: return place.rawValue.uppercased()
+        case .esc, .delete, .tab, .fn: return place.rawValue
+        case .q, .w, .e, .r, .t, .y, .u, .i, .o, .p, .a, .s, .d, .f, .g, .h, .j, .k, .l, .z, .x, .c, .v, .b, .n, .m:
+            return place.rawValue.uppercased()
+        }
+    }
+
     // MARK: - Paint
 
     static func paint(item: ChordItem, phase: Phase) -> KeyboardPaint {
@@ -242,7 +284,7 @@ final class FeatureTourKeyboardView: NSView {
         path.stroke()
 
         // The space bar has no legend, which leaves it free for "talk".
-        let legend = Self.legend(place)
+        let legend = FeatureTourKeyboard.legend(place)
         guard !legend.isEmpty else { return }
         let size = min(unit * (legend.count > 2 ? 8.5 : 10.5) / 34 * 1.15, rect.height * 0.8)
         draw(legend, centredAt: NSPoint(x: rect.midX, y: rect.midY), size: size,
@@ -281,47 +323,5 @@ final class FeatureTourKeyboardView: NSView {
         ])
         let fitted = string.size()
         string.draw(at: NSPoint(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2))
-    }
-
-    /// US ANSI legends.
-    private static func legend(_ place: KeyPlace) -> String {
-        switch place {
-        case .grave: return "`"
-        case .one: return "1"
-        case .two: return "2"
-        case .three: return "3"
-        case .four: return "4"
-        case .five: return "5"
-        case .six: return "6"
-        case .seven: return "7"
-        case .eight: return "8"
-        case .nine: return "9"
-        case .zero: return "0"
-        case .minus: return "-"
-        case .equal: return "="
-        case .leftBracket: return "["
-        case .rightBracket: return "]"
-        case .backslash: return "\\"
-        case .capsLock: return "caps"
-        case .semicolon: return ";"
-        case .quote: return "'"
-        case .returnKey: return "return"
-        case .leftShift, .rightShift: return "shift"
-        case .comma: return ","
-        case .period: return "."
-        case .slash: return "/"
-        case .leftControl, .rightControl: return "ctrl"
-        case .leftOption, .rightOption: return "option"
-        case .leftCommand, .rightCommand: return "cmd"
-        case .space: return ""
-        case .leftArrow: return "\u{2190}"
-        case .upArrow: return "\u{2191}"
-        case .downArrow: return "\u{2193}"
-        case .rightArrow: return "\u{2192}"
-        case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12: return place.rawValue.uppercased()
-        case .esc, .delete, .tab, .fn: return place.rawValue
-        case .q, .w, .e, .r, .t, .y, .u, .i, .o, .p, .a, .s, .d, .f, .g, .h, .j, .k, .l, .z, .x, .c, .v, .b, .n, .m:
-            return place.rawValue.uppercased()
-        }
     }
 }
