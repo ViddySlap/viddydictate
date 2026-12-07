@@ -12,34 +12,54 @@ enum CaptureExclusionSelfTest {
         private var calls = 0
         private var mainCalls = 0
         private var gates: [DispatchSemaphore] = []
+        private var returns = 0
+        private var times: [UInt64] = []
 
         func set(_ signal: DeckMicModel.Signal?) { lock.lock(); answer = signal; lock.unlock() }
         var callCount: Int { lock.lock(); defer { lock.unlock() }; return calls }
         var mainCallCount: Int { lock.lock(); defer { lock.unlock() }; return mainCalls }
+        /// Calls that have got past their gate and are handing back an answer.
+        var returnCount: Int { lock.lock(); defer { lock.unlock() }; return returns }
+        /// When each call began, in seconds of uptime.
+        var callTimes: [Double] { lock.lock(); defer { lock.unlock() }; return times.map { Double($0) / 1e9 } }
         /// The next calls block in turn, one semaphore each.
         func block(_ semaphores: [DispatchSemaphore]) { lock.lock(); gates = semaphores; lock.unlock() }
 
         func read() -> DeckMicModel.Signal? {
             lock.lock()
             calls += 1
+            times.append(DispatchTime.now().uptimeNanoseconds)
             if Thread.isMainThread { mainCalls += 1 }
             let gate = gates.isEmpty ? nil : gates.removeFirst()
             let now = answer
             lock.unlock()
             // Bounded, and never on main, so a broken poll turns rows red instead of hanging the run.
             if let gate = gate, !Thread.isMainThread { _ = gate.wait(timeout: .now() + 10) }
+            lock.lock(); returns += 1; lock.unlock()
             return now
         }
     }
 
+    /// Every `sharingType` write, and how many came from off main. Locked: a broken helper writes off main.
     private final class Writes {
-        var values: [NSWindow.SharingType] = []
+        private let lock = NSLock()
+        private var seen: [NSWindow.SharingType] = []
+        private var offMain = 0
+
+        func record(_ value: NSWindow.SharingType) {
+            lock.lock(); defer { lock.unlock() }
+            seen.append(value)
+            if !Thread.isMainThread { offMain += 1 }
+        }
+        func clear() { lock.lock(); seen = []; offMain = 0; lock.unlock() }
+        var values: [NSWindow.SharingType] { lock.lock(); defer { lock.unlock() }; return seen }
+        var offMainCount: Int { lock.lock(); defer { lock.unlock() }; return offMain }
     }
 
     private final class FakeWindow: CaptureExcludable {
         let writes: Writes
         var sharingType: NSWindow.SharingType = .readOnly {
-            didSet { writes.values.append(sharingType) }
+            didSet { writes.record(sharingType) }
         }
         init(_ writes: Writes = Writes()) { self.writes = writes }
         var hidden: Bool { sharingType == NSWindow.SharingType.none }
@@ -49,7 +69,22 @@ enum CaptureExclusionSelfTest {
     private static let on = DeckMicModel.Signal(on: true, since: nil)
     private static let off = DeckMicModel.Signal(on: false, since: nil)
 
+    /// Set only in the child process that `checkColdLaunchOff` starts.
+    private static let coldOffChild = "VDHIDE_COLD_OFF_CHILD"
+    private static let coldOffPassed = "hide capture cold-off child: passed"
+
+    /// Records what registration hands its target, then passes it on to the suite.
+    private final class RecordingDefaults: UserDefaults {
+        private(set) var received: [[String: Any]] = []
+        override func register(defaults registrationDictionary: [String: Any]) {
+            received.append(registrationDictionary)
+            super.register(defaults: registrationDictionary)
+        }
+    }
+
     static func run(_ reporter: SelfTestReporter) {
+        // The child ends here: it must run the cold arm and nothing that follows.
+        if ProcessInfo.processInfo.environment[coldOffChild] != nil { exit(runColdOffChild() ? 0 : 1) }
         print("--- hide HUD from captures: setting, mapping, Deck poll ---")
         checkDefault(reporter)
         checkMapping(reporter)
@@ -67,11 +102,13 @@ enum CaptureExclusionSelfTest {
             CaptureExclusion.deckReader = priorReader
         }
 
+        checkColdLaunchOff(reporter)
         // Launch comes first: it must be the first `start()` of this process.
         checkLaunch(reporter, deck)
         checkSettingsPath(reporter, deck)
         checkDeckPath(reporter, deck)
         checkOldGeneration(reporter, deck)
+        checkResultAfterStop(reporter, deck)
         checkRelease(reporter)
         checkSourceShape(reporter)
     }
@@ -99,22 +136,102 @@ enum CaptureExclusionSelfTest {
 
     private static func checkDefault(_ reporter: SelfTestReporter) {
         let suiteName = "test.viddydictate.selftest.settings-hide-capture"
-        guard let suite = UserDefaults(suiteName: suiteName) else {
+        guard let suite = RecordingDefaults(suiteName: suiteName) else {
             reporter.record("hide capture: scratch suite opens", false)
             return
         }
         suite.removePersistentDomain(forName: suiteName)
         defer { suite.removePersistentDomain(forName: suiteName) }
-        // A suite also searches the app's own domain, so a stored value there must be out of the way.
+
         let standard = UserDefaults.standard
         let domain = Bundle.main.bundleIdentifier ?? AppIdentity.bundleID
-        let prior = (standard.persistentDomain(forName: domain) ?? [:])[key]
-        standard.removeObject(forKey: key)
-        defer { if let prior = prior { standard.set(prior, forKey: key) } }
+        // Synchronized first: Linux Foundation leaves unflushed writes out of `persistentDomain`.
+        func stored() -> [String: Any] {
+            standard.synchronize()
+            return standard.persistentDomain(forName: domain) ?? [:]
+        }
+        let retiredScale = "hudScale"
+        let retiredMode = "power" + "Mode"
+        let touched = [key, "hudUIScale", "hudLowPowerScale", retiredScale, retiredMode]
+        let prior = stored()
+        defer {
+            for name in touched {
+                if let value = prior[name] { standard.set(value, forKey: name) }
+                else { standard.removeObject(forKey: name) }
+            }
+        }
+        standard.set(true, forKey: key)
+        standard.removeObject(forKey: "hudUIScale")
+        standard.removeObject(forKey: "hudLowPowerScale")   // it would outrank the seeded scale
+        standard.set(1.25, forKey: retiredScale)
+        standard.set("retired", forKey: retiredMode)
 
-        Settings.registerDefaults(suite)
+        let before = stored()
+        Settings.registerDefaults(suite, migrate: false)
         reporter.record("hide capture: registered default is off",
-                        suite.object(forKey: key) as? Bool == false)
+                        suite.received.count == 1 && suite.received.first?[key] as? Bool == false)
+        reporter.record("hide capture: scratch registration leaves the standard domain as it was",
+                        before[retiredScale] != nil && before[retiredMode] != nil
+                            && NSDictionary(dictionary: before) == NSDictionary(dictionary: stored()))
+
+        Settings.registerDefaults()
+        let after = stored()
+        reporter.record("hide capture: the app's own registration still runs both migrations",
+                        after["hudUIScale"] as? Double == 1.25 && after[retiredScale] == nil
+                            && after[retiredMode] == nil && after[key] as? Bool == true)
+    }
+
+    /// A launch with the switch saved off needs a process that has never called `start()`, so this one
+    /// starts the test binary again with the same arguments.
+    private static func checkColdLaunchOff(_ reporter: SelfTestReporter) {
+        let name = "hide capture: a cold launch with the switch saved off reads nothing, then follows the setter"
+        let log = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vdhide-cold-off-\(ProcessInfo.processInfo.processIdentifier).log")
+        defer { try? FileManager.default.removeItem(at: log) }
+        guard let executable = Bundle.main.executableURL,
+              FileManager.default.createFile(atPath: log.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: log) else {
+            reporter.record(name, false, "no executable or log file")
+            return
+        }
+        let child = Process()
+        child.executableURL = executable
+        child.arguments = Array(CommandLine.arguments.dropFirst())
+        child.environment = ProcessInfo.processInfo.environment.merging([coldOffChild: "1"]) { _, new in new }
+        child.standardOutput = output
+        child.standardError = output
+        do { try child.run() } catch {
+            reporter.record(name, false, String(describing: error))
+            return
+        }
+        let exited = wait(120) { !child.isRunning }
+        if !exited { child.terminate() }
+        child.waitUntilExit()
+        try? output.close()
+        let text = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
+        let verdict = text.split(separator: "\n").last { $0.hasPrefix("hide capture cold-off child:") }
+        reporter.record(name, exited && child.terminationStatus == 0 && verdict.map(String.init) == coldOffPassed,
+                        verdict.map(String.init) ?? "no verdict from the child, exit \(child.terminationStatus)")
+    }
+
+    private static func runColdOffChild() -> Bool {
+        let deck = FakeDeck()
+        deck.set(on)
+        CaptureExclusion.deckReader = { deck.read() }
+        UserDefaults.standard.set(false, forKey: key)
+        CaptureExclusion.start()
+        let window = FakeWindow()
+        CaptureExclusion.register(window)
+        pump(CaptureExclusion.pollInterval + 0.5)
+        let quiet = deck.callCount == 0 && CaptureExclusion.livePollTimers == 0
+        Settings.hideHUDFromCapture = true
+        let followed = currentApplied() && wait { window.visible } && CaptureExclusion.deckMicOn
+            && deck.callCount >= 1
+        Settings.hideHUDFromCapture = false
+        pump(0.1)
+        let passed = quiet && followed
+        print(passed ? coldOffPassed : "hide capture cold-off child: failed quiet=\(quiet) followed=\(followed)")
+        return passed
     }
 
     private static func checkMapping(_ reporter: SelfTestReporter) {
@@ -141,18 +258,32 @@ enum CaptureExclusionSelfTest {
         deck.set(off)
         reporter.record("hide capture: launch poll hides for Deck off", wait { window.hidden })
 
+        let second = FakeWindow()
+        CaptureExclusion.register(second)
         let generation = CaptureExclusion.generation
         for _ in 0..<5 { NotificationCenter.default.post(name: Settings.didChange, object: nil) }
         CaptureExclusion.start()
         reporter.record("hide capture: repeated didChange and start() leave the one timer running",
                         CaptureExclusion.livePollTimers == 1 && CaptureExclusion.generation == generation,
                         "timers=\(CaptureExclusion.livePollTimers)")
-        pump(0.5)
-        let before = deck.callCount
-        pump(4.0)
-        let calls = deck.callCount - before
-        reporter.record("hide capture: the call rate stays one per tick", (1...3).contains(calls),
-                        "calls in 4 s=\(calls)")
+        // The Deck stays off, so the poll writes nothing and one post is one write per window.
+        pump(0.1)
+        let writes = [window, second].map { $0.writes.values.count }
+        NotificationCenter.default.post(name: Settings.didChange, object: nil)
+        pump(0.1)
+        let added = zip([window, second], writes).map { $0.writes.values.count - $1 }
+        reporter.record("hide capture: after two start() calls one didChange writes each window once",
+                        added == [1, 1], "writes added=\(added)")
+
+        let before = deck.callTimes.count
+        let three = wait(9) { deck.callTimes.count >= before + 3 }
+        let times = Array(deck.callTimes.dropFirst(before).prefix(3))
+        let gaps = zip(times.dropFirst(), times).map { $0 - $1 }
+        let mean = gaps.reduce(0, +) / Double(max(gaps.count, 1))
+        // The mean over two gaps absorbs a late tick; the floor catches a second timer.
+        reporter.record("hide capture: the call rate stays one per tick",
+                        three && gaps.allSatisfy { $0 > 1.4 } && (1.7...2.4).contains(mean),
+                        "gaps=\(gaps.map { ($0 * 100).rounded() / 100 })")
         Settings.hideHUDFromCapture = false
         pump(0.1)
     }
@@ -191,6 +322,15 @@ enum CaptureExclusionSelfTest {
         reporter.record("hide capture: Deck off clears a prior on",
                         onAgain && currentApplied() && wait { window.hidden })
 
+        window.writes.clear()
+        deck.set(on)   // no setter and no post: only a poll result can write now
+        let shownByPoll = wait { window.visible }
+        reporter.record("hide capture: a poll result writes the window on main",
+                        shownByPoll && !window.writes.values.isEmpty && window.writes.offMainCount == 0,
+                        "off main=\(window.writes.offMainCount)")
+        deck.set(off)
+        _ = wait { window.hidden }
+
         deck.set(on)
         let onBeforeBad = wait { window.visible }
         let bad = DeckMicModel.parse(Data("{\"on\":true,\"since\":-1}".utf8))
@@ -210,12 +350,16 @@ enum CaptureExclusionSelfTest {
                         deck.callCount > 0 && deck.mainCallCount == 0,
                         "on main=\(deck.mainCallCount)")
 
-        Settings.hideHUDFromCapture = false
-        pump(0.5)
+        // Start just after a tick with the flag on, so the next scheduled read is well over a second away.
+        let seen = deck.callCount
+        let ticked = wait { deck.callCount > seen }
+        pump(0.3)
+        let settledOn = ticked && CaptureExclusion.deckMicOn && window.visible
         let stopped = deck.callCount
+        Settings.hideHUDFromCapture = false
         pump(3)
         reporter.record("hide capture: switch off stops the poll and clears the flag",
-                        deck.callCount == stopped && !CaptureExclusion.deckMicOn
+                        settledOn && deck.callCount == stopped && !CaptureExclusion.deckMicOn
                             && CaptureExclusion.livePollTimers == 0 && window.visible)
     }
 
@@ -234,16 +378,17 @@ enum CaptureExclusionSelfTest {
         deck.set(off)
         Settings.hideHUDFromCapture = true
         let second = CaptureExclusion.generation
-        window.writes.values = []
+        window.writes.clear()
 
         // The old read returns "on" while the new poll's first read is still held.
+        let appliedBefore = CaptureExclusion.appliedGeneration
         releaseOld.signal()
         let newStarted = wait { deck.callCount == calls + 2 }
         pump(0.3)
         reporter.record("hide capture: a result from an older generation changes nothing",
                         blocked && newStarted && window.hidden && !CaptureExclusion.deckMicOn
-                            && CaptureExclusion.appliedGeneration != first
-                            && CaptureExclusion.appliedGeneration != second)
+                            && appliedBefore >= 0 && appliedBefore != first && appliedBefore != second
+                            && CaptureExclusion.appliedGeneration == appliedBefore)
         releaseNew.signal()
         let applied = wait { CaptureExclusion.appliedGeneration == second }
         pump(3)
@@ -253,6 +398,32 @@ enum CaptureExclusionSelfTest {
                             && !window.writes.values.contains(.readOnly))
         deck.block([])
         Settings.hideHUDFromCapture = false
+    }
+
+    private static func checkResultAfterStop(_ reporter: SelfTestReporter, _ deck: FakeDeck) {
+        let window = FakeWindow()
+        CaptureExclusion.register(window)
+        let release = DispatchSemaphore(value: 0)
+        deck.set(on)
+        deck.block([release])
+        let calls = deck.callCount
+        let returns = deck.returnCount
+        Settings.hideHUDFromCapture = true
+        let blocked = wait { deck.callCount == calls + 1 }
+        Settings.hideHUDFromCapture = false
+        pump(0.1)
+        let writes = window.writes.values.count
+        let applied = CaptureExclusion.appliedGeneration
+
+        // The held read returns "on" with the switch still off.
+        release.signal()
+        let returned = wait { deck.returnCount == returns + 1 }
+        pump(0.3)
+        reporter.record("hide capture: a result arriving after switch off changes nothing",
+                        blocked && returned && !CaptureExclusion.deckMicOn
+                            && window.writes.values.count == writes
+                            && CaptureExclusion.appliedGeneration == applied)
+        deck.block([])
     }
 
     private static func checkRelease(_ reporter: SelfTestReporter) {
@@ -304,7 +475,30 @@ enum CaptureExclusionSelfTest {
                             !$0.isEmpty && !$0.contains("CaptureExclusion")
                         })
 
+        // Every product source. Only line comments are removed: a "/*" in prose must not hide code.
+        let sources = root.appendingPathComponent("Sources")
+        let product = (FileManager.default.enumerator(atPath: sources.path)?.compactMap { $0 as? String } ?? [])
+            .filter { $0.hasSuffix(".swift") && !$0.hasPrefix("SelfTest/") }.sorted()
+        let forbidden = ["CaptureExclusion\\s*\\.\\s*register\\b", "\\bdeckReader\\s*=(?!=)"]
+        var unread = 0
+        let offenders = product.filter { path in
+            guard let text = try? String(contentsOf: sources.appendingPathComponent(path), encoding: .utf8) else {
+                unread += 1
+                return false
+            }
+            let bare = text.replacingOccurrences(of: "(?m)(^|[ \\t])//.*$", with: "$1", options: .regularExpression)
+            return forbidden.contains { bare.range(of: $0, options: .regularExpression) != nil }
+        }
+        reporter.record("hide capture: no product source registers a window or reassigns deckReader",
+                        product.contains("App/CaptureExclusion.swift") && product.contains("App/AppDelegate.swift")
+                            && unread == 0 && offenders.isEmpty,
+                        "files=\(product.count) offenders=\(offenders)")
+
         let helper = code("Sources/App/CaptureExclusion.swift")
+        reporter.record("hide capture: the poll repeats on the 2 s pollInterval",
+                        CaptureExclusion.pollInterval == 2.0
+                            && count("source.schedule(", in: helper) == 1
+                            && helper.contains("source.schedule(deadline: .now(), repeating: pollInterval,"))
         let tick = slice(helper, from: "private static func tick(", to: "private static func applyAll()")
         reporter.record("hide capture: deckReader is called only from the poll tick",
                         count("deckReader()", in: helper) == 1 && count("deckReader()", in: tick) == 1

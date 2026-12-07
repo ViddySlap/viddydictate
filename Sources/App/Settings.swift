@@ -223,9 +223,13 @@ enum Settings {
     static var isDictationActive = false
 
     /// The two migrations always act on the app's own defaults; `defaults` only names where to register.
-    static func registerDefaults(_ defaults: UserDefaults = d) {
-        migrateHUDSizeKeys()
-        removeOrphanedLiveViewKeys()
+    /// `migrate` is a test seam: the app leaves it true. A test passes false to register into a scratch
+    /// target without touching the app's own defaults.
+    static func registerDefaults(_ defaults: UserDefaults = d, migrate: Bool = true) {
+        if migrate {
+            migrateHUDSizeKeys()
+            removeOrphanedLiveViewKeys()
+        }
         defaults.register(defaults: [
             K.sensitivity: Defaults.sensitivity,
             K.gain: Defaults.gain,

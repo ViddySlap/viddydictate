@@ -1,9 +1,12 @@
 import Foundation
 
-/// Reads the Deck microphone signal from RM's local helper, once, at take start. Loopback only,
-/// bounded by `DeckMicModel.timeoutSeconds`, never retried, never remembered. It never writes a
-/// setting or a file: when the helper is absent, slow or odd, the caller gets nil and the take
-/// uses the user's own input setting.
+/// Reads the Deck microphone signal from RM's local helper: one request per invocation. Loopback only,
+/// bounded by `DeckMicModel.timeoutSeconds`, never retried, never remembered here. It never writes a
+/// setting or a file: when the helper is absent, slow or odd, the caller gets nil.
+///
+/// Three callers: take start (`AudioRecorder`, through `effectiveInput`; on nil the take uses the user's
+/// own input setting), the Settings mic label (`SettingsWindow.refreshMicNote`), and the two-second poll
+/// in `CaptureExclusion`, which runs only while hide-from-captures is on.
 enum DeckMicSignal {
     static let url = URL(string: "http://127.0.0.1:8796/deckmic")!
 
