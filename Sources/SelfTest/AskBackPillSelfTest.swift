@@ -90,21 +90,30 @@ enum AskBackPillSelfTest {
         let vis = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let cap = CGRect(x: 600, y: 300, width: 150, height: 34)
         let sz = CGSize(width: 40, height: 28)
-        check("chip: no frame (hidden) when the info pill is not shown, a frame when it is",
-              AskBackChipRules.frame(for: nil, size: sz) == nil
-                && AskBackChipRules.frame(for: AskBackChipPlacement(capsule: cap, visible: vis, onRight: true), size: sz) != nil)
-        let rf = AskBackChipRules.frame(for: AskBackChipPlacement(capsule: cap, visible: vis, onRight: true), size: sz)
+        let shownAt = AskBackChipPlacement(capsule: cap, visible: vis, onRight: true)
+        func shown(_ state: AskBackToggleState) -> Bool {
+            AskBackChipRules.frame(for: shownAt, state: state, size: sz) != nil
+        }
+        check("chip: hidden with the pill shown when ask-back is off",
+              !shown(AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude)))
+        check("chip: hidden with the pill shown when the ? is greyed", !shown(grey))
+        check("chip: hidden with the pill shown at Cleanup (outlined)",
+              !shown(AskBackToggleRules.state(enabled: true, level: .cleanup, provider: .claude)))
+        check("chip: shown when ask-back is on (bright) and the pill is shown", shown(live))
+        check("chip: no frame (hidden) when ask-back is on but the info pill is not shown",
+              AskBackChipRules.frame(for: nil, state: live, size: sz) == nil)
+        let rf = AskBackChipRules.frame(for: shownAt, state: live, size: sz)
         check("chip: sits at the pill's right end after a few points of gap, centred on the pill",
               rf?.minX == cap.maxX + AskBackChipRules.gap && rf?.midY == cap.midY)
         let wide = CGRect(x: 600, y: 300, width: 210, height: 34)
         check("chip: follows the pill's right edge after a width change",
-              AskBackChipRules.frame(for: AskBackChipPlacement(capsule: wide, visible: vis, onRight: true), size: sz)?.minX
+              AskBackChipRules.frame(for: AskBackChipPlacement(capsule: wide, visible: vis, onRight: true), state: live, size: sz)?.minX
                 == wide.maxX + AskBackChipRules.gap)
-        let lf = AskBackChipRules.frame(for: AskBackChipPlacement(capsule: cap, visible: vis, onRight: false), size: sz)
+        let lf = AskBackChipRules.frame(for: AskBackChipPlacement(capsule: cap, visible: vis, onRight: false), state: live, size: sz)
         check("chip: with the pill left of the scope the chip goes on the capsule's left end",
               lf?.maxX == cap.minX - AskBackChipRules.gap)
         let edge = AskBackChipRules.frame(for: AskBackChipPlacement(
-            capsule: CGRect(x: 1380, y: 300, width: 50, height: 34), visible: vis, onRight: true), size: sz)
+            capsule: CGRect(x: 1380, y: 300, width: 50, height: 34), visible: vis, onRight: true), state: live, size: sz)
         check("chip: stays inside the screen's visible frame", (edge?.maxX ?? 9999) <= vis.maxX)
         // VDASK-5 repair round 2 (M1): the near-chip hold that makes the moving ? reachable.
         let chipRect = CGRect(x: 680, y: 450, width: 37, height: 28)

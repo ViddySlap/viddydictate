@@ -20,10 +20,10 @@ enum AskBackChipRules {
     /// VDASK-5 repair round 2 (M1): the pointer-to-chip halo that freezes the row so the ? can be reached.
     static let holdRadius: CGFloat = 40
 
-    /// The chip's frame, or nil (hidden) when the info pill is not shown. Vertically centred on the capsule and
-    /// kept inside the screen's visible frame.
-    static func frame(for placement: AskBackChipPlacement?, size: CGSize) -> CGRect? {
-        guard let p = placement else { return nil }
+    /// The chip's frame, or nil (hidden) when the info pill is not shown or ask-back is not on for this take
+    /// (`state.bright` is false). Vertically centred on the capsule and kept inside the screen's visible frame.
+    static func frame(for placement: AskBackChipPlacement?, state: AskBackToggleState, size: CGSize) -> CGRect? {
+        guard let p = placement, state.bright else { return nil }
         var x = p.onRight ? p.capsule.maxX + gap : p.capsule.minX - gap - size.width
         x = max(p.visible.minX, min(x, p.visible.maxX - size.width))
         return CGRect(x: x, y: p.capsule.midY - size.height / 2, width: size.width, height: size.height)
@@ -126,6 +126,7 @@ final class AskBackToggleChip: NSObject {
     private let panel: NSPanel
     private let container = NSView()
     private let button = AskBackToggleButton()
+    private var placement: AskBackChipPlacement?
     /// Room for the button's 7-pt phosphor glow (S2): the window is larger than the button and clear around it,
     /// so the rounded window edge cannot clip the glow the full-box ? shows.
     private static let glowPadding: CGFloat = 8
@@ -156,7 +157,10 @@ final class AskBackToggleChip: NSObject {
     /// The state the chip's button shows now (the same value the full-box ? shows).
     var appliedState: AskBackToggleState { button.appliedState }
 
-    func apply(_ state: AskBackToggleState) { button.apply(state) }
+    func apply(_ state: AskBackToggleState) {
+        button.apply(state)
+        refresh()
+    }
 
     /// The real on-screen panel state and frames (read from AppKit, not a stored mirror).
     var isOnScreen: Bool { panel.isVisible }
@@ -173,7 +177,14 @@ final class AskBackToggleChip: NSObject {
 
     /// Follow the info pill: show beside it, or hide when it is not shown (`placement == nil`).
     func place(_ placement: AskBackChipPlacement?) {
-        guard let f = AskBackChipRules.frame(for: placement, size: button.intrinsicContentSize) else {
+        self.placement = placement
+        refresh()
+    }
+
+    /// Show or hide from the last placement and the last applied state (`AskBackChipRules.frame`).
+    private func refresh() {
+        guard let f = AskBackChipRules.frame(for: placement, state: button.appliedState,
+                                             size: button.intrinsicContentSize) else {
             panel.orderOut(nil)
             return
         }

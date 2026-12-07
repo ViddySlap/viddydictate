@@ -196,8 +196,8 @@ enum HUDProbe {
     }
 
     /// VDASK-5 repair round 1 (M1): the ? chip beside the info pill, driven through the real HUD. It shows exactly
-    /// when the info pill shows (each content set), sits at the pill's right end, follows a width change, ignores
-    /// nothing a click should do, and always shows the same state as the full-box ?.
+    /// when ask-back is on and the info pill shows (each content set), sits at the pill's right end, follows a width
+    /// change, ignores nothing a click should do, and always shows the same state as the full-box ?.
     private static func probeAskBackChip(_ hud: HUDPanel, visibleFrame vf: NSRect) {
         Settings.hudUIScale = 1.0
         hud.pointerProviderForTesting = { NSPoint(x: vf.minX + 400, y: vf.maxY - 200) }
@@ -207,11 +207,18 @@ enum HUDProbe {
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: false, level: 0)
         hud.show()
-        // Each info-pill content set: the chip is shown exactly when the pill is.
+        let on = AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude)
+        let off = AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude)
+        hud.setAskBackToggle(on)
+        // Each info-pill content set: with ask-back on, the chip is shown exactly when the pill is.
         check("chip-hidden-when-pill-hidden (Raw, nothing locked)",
               !hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect false, false")
+        hud.setAskBackToggle(off)
         hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
+        check("chip-hidden-when-ask-back-not-on", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
+              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        hud.setAskBackToggle(on)
         check("chip-shown-when-locked", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
         let chipHit = hud.askBackChipFrameForTesting
@@ -220,6 +227,10 @@ enum HUDProbe {
               hud.askBackChipPanelVisibleForTesting && chipPanel.contains(chipHit)
                 && chipPanel.width >= chipHit.width && chipPanel.height > chipHit.height,
               "visible=\(hud.askBackChipPanelVisibleForTesting) panel=\(chipPanel) hit=\(chipHit) expect a visible panel with room around the button")
+        hud.setAskBackToggle(off)
+        check("chip-hides-on-a-state-change-alone", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
+              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        hud.setAskBackToggle(on)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: true, level: 1)
         check("chip-shown-when-cleanup", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
@@ -248,6 +259,7 @@ enum HUDProbe {
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
         hud.setCleanup(enabled: true, level: 2)
         hud.hide()
+        hud.setAskBackToggle(on)   // a state push after hide must not bring the chip back
         check("chip-hidden-when-the-HUD-hides", !hud.askBackChipShownForTesting, "chip=\(hud.askBackChipShownForTesting)")
 
         // The chip and the full-box ? always show the same state; a greyed chip is not clickable.
@@ -273,6 +285,7 @@ enum HUDProbe {
 
         // Pill on the LEFT of the scope (pointer at the right edge): the chip goes on the capsule's left end, inside
         // the screen and clear of the scope pill.
+        hud.setAskBackToggle(on)
         hud.setCleanup(enabled: true, level: 1)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.pointerProviderForTesting = { NSPoint(x: vf.maxX - 20, y: vf.maxY - 200) }
@@ -295,6 +308,7 @@ enum HUDProbe {
         hud.setArmedMode(glyph: nil)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: true, level: 1)
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude))
         hud.screensProviderForTesting = { screens }
         let start = NSPoint(x: vf.minX + 300, y: vf.maxY - 300)
 
