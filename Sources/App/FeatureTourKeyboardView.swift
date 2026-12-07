@@ -2,7 +2,7 @@ import Cocoa
 
 /// The Feature Tour's small Mac keyboard (US ANSI), which acts out one `ChordItem` at a time. Everything above
 /// "The view" is pure (key places, paint, geometry) and `--feature-tour-selftest` holds it; the view only draws
-/// what the paint says. No page hosts it yet, and it has no timer.
+/// what the paint says. A tour page's KEYS card hosts it; the timer is `FeatureTourPlayer`'s.
 
 /// One keycap on the drawing.
 enum KeyPlace: String, CaseIterable {

@@ -14,7 +14,7 @@ struct FeatureTourLiveFacts: Equatable {
 
 /// The Feature Tour window (spec section 7): a paged window in `FirstRunSetupWindowController`'s pattern, with a
 /// page index and a swapped `documentView`. Each page is built by `makePageView(_:)`, so the render gate builds
-/// every page without a window.
+/// every page without a window. Only the installed page's chord keyboard plays (`FeatureTourPlayback.swift`).
 ///
 /// It explains and links (D7). The only things it does are move between pages, open a Settings tab through the
 /// host's `onOpenSettings` (the Settings window's own `show(tab:)`), and read: the permissions, the local apps
@@ -22,6 +22,9 @@ struct FeatureTourLiveFacts: Equatable {
 /// tap is live.
 final class FeatureTourWindowController: NSObject, NSWindowDelegate {
     typealias LocalMeasurer = (@escaping (LLMProviderDetection.Presence) -> Void) -> Void
+    typealias HostStateReader = (NSWindow) -> FeatureTourHostState
+    /// Brings the window on screen; `center` on a first or reopened show.
+    typealias Presenter = (_ window: NSWindow, _ center: Bool) -> Void
 
     /// A page's "Open the ... tab" button. The host opens its Settings window there.
     var onOpenSettings: ((SettingsTab) -> Void)?
@@ -33,10 +36,18 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
     private let readPermissions: () -> PermissionsStatus
     private let hotkeysLive: () -> Bool
     private let measureLocal: LocalMeasurer
+    private let playback: FeatureTourPlaybackMode
+    private let reduceMotion: () -> Bool
+    private let hostState: HostStateReader
+    private let present: Presenter
     private var localPresence: LLMProviderDetection.Presence?
     private var measuring = false
 
     private var window: NSWindow?
+    /// The page on screen, the only one that plays. The scroll view owns it.
+    private(set) weak var installedPage: FeatureTourPageView?
+    /// The tour's window, for the render gate's playback rows.
+    var tourWindow: NSWindow? { window }
     private var scroll: NSScrollView?
     private var shownFacts: FeatureTourLiveFacts?
     private var pageHeight: CGFloat = 0
@@ -53,19 +64,41 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
     /// The window grows to the tallest page so Back and Next never move between pages, up to this cap; a page
     /// taller than the cap scrolls rather than pushing the window off a small screen.
     static let minimumPageHeight: CGFloat = 520
-    static let maximumPageHeight: CGFloat = 760
+    static let maximumPageHeight = FeatureTourKeysLayout.pageCap
 
     init(pages: [FeatureTourPage] = FeatureTour.pages,
          hotkeys: @escaping () -> HotkeyMap = { HotkeyMap.load() },
          readPermissions: @escaping () -> PermissionsStatus = { .live },
          hotkeysLive: @escaping () -> Bool,
-         measureLocal: @escaping LocalMeasurer = FeatureTourWindowController.measureLocalLive) {
+         measureLocal: @escaping LocalMeasurer = FeatureTourWindowController.measureLocalLive,
+         playback: FeatureTourPlaybackMode = .live,
+         reduceMotion: @escaping () -> Bool = FeatureTourWindowController.reduceMotionLive,
+         hostState: @escaping HostStateReader = FeatureTourWindowController.hostStateLive,
+         present: @escaping Presenter = FeatureTourWindowController.presentLive) {
         self.pages = pages
         self.hotkeys = hotkeys
         self.readPermissions = readPermissions
         self.hotkeysLive = hotkeysLive
         self.measureLocal = measureLocal
+        self.playback = playback
+        self.reduceMotion = reduceMotion
+        self.hostState = hostState
+        self.present = present
         super.init()
+    }
+
+    static func reduceMotionLive() -> Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    static func hostStateLive(_ window: NSWindow) -> FeatureTourHostState {
+        FeatureTourHostState(windowVisible: window.isVisible, miniaturized: window.isMiniaturized,
+                             occlusionVisible: window.occlusionState.contains(.visible), appHidden: NSApp.isHidden)
+    }
+
+    static func presentLive(_ window: NSWindow, center: Bool) {
+        // An accessory app has to activate itself first, or the window opens behind the frontmost app.
+        NSApp.activate(ignoringOtherApps: true)
+        if center { window.center() }
+        window.makeKeyAndOrderFront(nil)
     }
 
     /// The production measurement: the same `observeLocal` the first-run setup window runs, off the main thread,
@@ -89,10 +122,7 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
                                                    name: NSApplication.didBecomeActiveNotification, object: nil)
         }
         go(to: page)
-        // An accessory app has to activate itself first, or the window opens behind the frontmost app.
-        NSApp.activate(ignoringOtherApps: true)
-        if !wasVisible { window?.center() }
-        window?.makeKeyAndOrderFront(nil)
+        if let window { present(window, !wasVisible) }
     }
 
     // MARK: - pages
@@ -119,8 +149,7 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
 
     private func makePageView(_ index: Int, facts: FeatureTourLiveFacts) -> FeatureTourPageView {
         if pageHeight == 0 { pageHeight = uniformHeight(facts: facts) }
-        let view = FeatureTourPageView(page: pages[index], index: index, count: pages.count,
-                                       width: Self.contentWidth, minimumHeight: pageHeight, facts: facts)
+        let view = pageView(index, minimumHeight: pageHeight, facts: facts)
         view.onBack = { [weak self] in self?.go(to: index - 1) }
         view.onNext = { [weak self] in self?.next() }
         view.onSkip = { [weak self] in self?.window?.close() }
@@ -128,12 +157,17 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         return view
     }
 
+    private func pageView(_ index: Int, minimumHeight: CGFloat, facts: FeatureTourLiveFacts) -> FeatureTourPageView {
+        FeatureTourPageView(page: pages[index], index: index, count: pages.count, width: Self.contentWidth,
+                            minimumHeight: minimumHeight, facts: facts, playback: playback,
+                            reduceMotion: reduceMotion, hostState: hostState)
+    }
+
     /// The tallest page's natural height, clamped, so every page shares one window height.
     private func uniformHeight(facts: FeatureTourLiveFacts) -> CGFloat {
-        let tallest = pages.indices.map {
-            FeatureTourPageView(page: pages[$0], index: $0, count: pages.count, width: Self.contentWidth,
-                                minimumHeight: 0, facts: facts).naturalHeight
-        }.max() ?? Self.minimumPageHeight
+        // Built only to be measured: never installed, so their keyboards never tick.
+        let tallest = pages.indices.map { pageView($0, minimumHeight: 0, facts: facts).naturalHeight }.max()
+            ?? Self.minimumPageHeight
         return min(Self.maximumPageHeight, max(Self.minimumPageHeight, tallest))
     }
 
@@ -152,7 +186,11 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         guard let scroll else { return }
         shownFacts = facts
         let view = makePageView(index, facts: facts)
+        installedPage?.setInstalled(false)
         scroll.documentView = view
+        installedPage = view
+        // On a first show the window is not yet ordered front, so playback starts on its occlusion change.
+        view.setInstalled(true)
         scroll.contentView.scroll(to: .zero)
         // D9: a live practice box takes the focus, so the first dictation lands in it with no click.
         if let field = view.practiceField, field.isEditable { window?.makeFirstResponder(field) }
@@ -233,12 +271,31 @@ final class FeatureTourPageView: NSView {
     private(set) var naturalHeight: CGFloat = 0
     /// Page 3's practice box, when this page has one.
     private(set) weak var practiceField: NSTextView?
+    /// The key unit this page's keyboard is drawn at; nil on a page without one.
+    private(set) var keyboardUnit: CGFloat?
+    private(set) var isInstalled = false
+    /// This page's playback, on a page with a keyboard.
+    private(set) var player: FeatureTourPlayer?
+    /// Whether the keyboard's timer runs (`--feature-tour-render`'s rows, with `stepPlayback`).
+    var isPlaybackRunning: Bool { player?.isRunning == true }
+    /// Fires that timer by hand; false when none runs.
+    @discardableResult
+    func stepPlayback() -> Bool { player?.fireTimer() == true }
 
     private let page: FeatureTourPage
     private let index: Int
     private let count: Int
     private let W: CGFloat
     private let facts: FeatureTourLiveFacts
+    private let playback: FeatureTourPlaybackMode
+    private let reduceMotion: () -> Bool
+    private let hostState: FeatureTourWindowController.HostStateReader
+    /// False only for the render gate's measurement of the page as it was without the keyboard.
+    private let showsKeyboard: Bool
+    private var chordItems: [ChordItem] = []
+    private weak var keyboard: FeatureTourKeyboardView?
+    private weak var keyboardCaption: NSTextField?
+    private var rowTargets: [FeatureTourRowTarget] = []
     private let L: CGFloat = 24
     private static let footerHeight: CGFloat = 58
 
@@ -249,6 +306,10 @@ final class FeatureTourPageView: NSView {
         static func body(_ line: Int) -> String { "feature-tour-body-\(line)" }
         static let nonObvious = "feature-tour-non-obvious"
         static let keysCard = "feature-tour-keys"
+        static let keyboard = "feature-tour-keyboard"
+        static let keyboardCaption = "feature-tour-keyboard-caption"
+        static let chordCancel = "feature-tour-chord-cancel"
+        static func chordRow(_ id: String) -> String { "feature-tour-chord-row-\(id)" }
         static func chord(_ slot: HotkeySlot) -> String { "feature-tour-chord-\(FeatureTour.token(for: slot))" }
         static let statusCard = "feature-tour-status"
         static func permission(_ permission: SetupPermission) -> String {
@@ -269,23 +330,40 @@ final class FeatureTourPageView: NSView {
     }
 
     init(page: FeatureTourPage, index: Int, count: Int, width: CGFloat, minimumHeight: CGFloat,
-         facts: FeatureTourLiveFacts) {
+         facts: FeatureTourLiveFacts, playback: FeatureTourPlaybackMode = .live,
+         reduceMotion: @escaping () -> Bool = FeatureTourWindowController.reduceMotionLive,
+         hostState: @escaping FeatureTourWindowController.HostStateReader = FeatureTourWindowController.hostStateLive,
+         showsKeyboard: Bool = true) {
         self.page = page
         self.index = index
         self.count = count
         self.W = width
         self.facts = facts
+        self.playback = playback
+        self.reduceMotion = reduceMotion
+        self.hostState = hostState
+        self.showsKeyboard = showsKeyboard
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 10))
         identifier = NSUserInterfaceItemIdentifier("feature-tour-page-\(page.id)")
         appearance = FeatureTourWindowController.drawingAppearance
-        build(minimumHeight: minimumHeight)
+        build(minimumHeight: minimumHeight, unit: FeatureTourKeyboard.unit)
+        // A page too tall with the full-size keyboard is laid out again with the small one.
+        if keyboardUnit != nil {
+            let unit = FeatureTourKeysLayout.unit(naturalHeightAtFullScale: naturalHeight)
+            if unit != FeatureTourKeyboard.unit {
+                subviews.forEach { $0.removeFromSuperview() }
+                rowTargets = []
+                build(minimumHeight: minimumHeight, unit: unit)
+            }
+        }
+        makePlayer()
     }
 
     required init?(coder: NSCoder) { fatalError("no coder") }
 
     // MARK: - build
 
-    private func build(minimumHeight: CGFloat) {
+    private func build(minimumHeight: CGFloat, unit: CGFloat) {
         // The phosphor panel, opaque, so no system window colour shows through it under either appearance.
         wantsLayer = true
         layer?.backgroundColor = FeatureTourWindowController.panelColor.cgColor
@@ -318,7 +396,8 @@ final class FeatureTourPageView: NSView {
             y = addNonObvious(note, at: y + 6, width: contentW)
         }
         if !page.commands.isEmpty {
-            y = addKeys(at: y + 10, width: contentW)
+            y = showsKeyboard ? addKeys(at: y + 10, width: contentW, unit: unit)
+                : addKeysList(at: y + 10, width: contentW)
         }
         switch page.liveStatus {
         case .permissions?: y = addPermissions(at: y + 10, width: contentW)
@@ -459,17 +538,67 @@ final class FeatureTourPageView: NSView {
         }
     }
 
-    /// Each slot the page teaches, with its key as the Hotkeys tab draws it (lit, with the HUD's glow), and the
-    /// Hotkeys tab's own row label.
-    private func addKeys(at y: CGFloat, width: CGFloat) -> CGFloat {
+    /// The chord keyboard with its caption under it, beside the list: each chord's key as the Hotkeys tab draws it
+    /// (lit, with the HUD's glow) and the Hotkeys tab's own row label, with Dictation's Cancel row after Lock. A
+    /// click on a row plays that chord.
+    private func addKeys(at y: CGFloat, width: CGFloat, unit: CGFloat) -> CGFloat {
+        typealias Layout = FeatureTourKeysLayout
+        keyboardUnit = unit
+        chordItems = FeatureTour.chordItems(page: page, map: facts.hotkeys)
+        return addCard(FeatureTour.keysHeader, identifier: ID.keysCard, at: y, width: width) { card, y, _ in
+            let boardSize = FeatureTourKeyboard.size(unit: unit)
+            let board = FeatureTourKeyboardView(
+                item: chordItems.first, phase: .idle, unit: unit,
+                origin: NSPoint(x: 14 + ((Layout.keyboardColumn - boardSize.width) / 2).rounded(.down), y: y))
+            board.identifier = NSUserInterfaceItemIdentifier(ID.keyboard)
+            card.addSubview(board)
+            keyboard = board
+
+            let caption = Self.listLabel(chordItems.first?.caption ?? " ", x: 14, y: y + boardSize.height.rounded(.up),
+                                         width: Layout.keyboardColumn, size: 11, kern: 0.2, color: Style.muted)
+            caption.frame.size.height = Layout.captionHeight
+            caption.identifier = NSUserInterfaceItemIdentifier(ID.keyboardCaption)
+            card.addSubview(caption)
+            keyboardCaption = caption
+
+            let listX = 14 + Layout.keyboardColumn + Layout.gutter
+            var row = y
+            var heights: [CGFloat] = []
+            for (number, item) in chordItems.enumerated() {
+                let slot = FeatureTour.slot(forToken: item.id)
+                let key = slot.map { FeatureTour.chordLabel($0, map: facts.hotkeys) }
+                    ?? FeatureTour.cancelChipLabel(map: facts.hotkeys)
+                let chip = Self.listLabel(key, x: listX, y: row, width: Layout.chipColumn, size: 12.5, kern: 0.5,
+                                          color: Style.lit, glow: true)
+                chip.identifier = NSUserInterfaceItemIdentifier(slot.map(ID.chord) ?? ID.chordCancel)
+                card.addSubview(chip)
+                let name = Self.listLabel(item.label, x: listX + Layout.chipColumn, y: row,
+                                          width: Layout.labelColumn, size: 12, kern: 0.3, color: Style.row)
+                card.addSubview(name)
+                let height = Layout.rowHeight(chip: chip.frame.height, label: name.frame.height)
+                // Added after the row's labels, so it is on top of them and takes the click.
+                let target = FeatureTourRowTarget(frame: NSRect(x: listX, y: row, width: Layout.listColumn,
+                                                                height: height))
+                target.identifier = NSUserInterfaceItemIdentifier(ID.chordRow(item.id))
+                target.setAccessibilityLabel("Show \(item.label)")
+                target.onClick = { [weak self] in self?.player?.select(number) }
+                card.addSubview(target)
+                rowTargets.append(target)
+                heights.append(height)
+                row += height
+            }
+            return y + Layout.contentHeight(rows: heights, unit: unit)
+        }
+    }
+
+    /// The card as it was before the keyboard, for the render gate's height record.
+    private func addKeysList(at y: CGFloat, width: CGFloat) -> CGFloat {
         addCard(FeatureTour.keysHeader, identifier: ID.keysCard, at: y, width: width) { card, y, w in
             var row = y
             let chipW: CGFloat = 104
             for slot in page.commands {
-                let chip = Self.kernedLabel(FeatureTour.chordLabel(slot, map: facts.hotkeys), x: 14, y: row,
-                                            width: chipW, size: 12.5, kern: 0.5, color: Style.lit, glow: true)
-                chip.identifier = NSUserInterfaceItemIdentifier(ID.chord(slot))
-                card.addSubview(chip)
+                card.addSubview(Self.kernedLabel(FeatureTour.chordLabel(slot, map: facts.hotkeys), x: 14, y: row,
+                                                 width: chipW, size: 12.5, kern: 0.5, color: Style.lit, glow: true))
                 let name: String
                 switch slot {
                 case .wakeup: name = FeatureTour.wakeupRowLabel
@@ -482,6 +611,106 @@ final class FeatureTourPageView: NSView {
             return row - 4
         }
     }
+
+    /// `kernedLabel`'s type, wrapped instead of truncated and sized to what it needs at `width`.
+    static func listLabel(_ value: String, x: CGFloat, y: CGFloat, width: CGFloat, size: CGFloat, kern: CGFloat,
+                          color: NSColor, glow: Bool = false) -> NSTextField {
+        let field = NSTextField(wrappingLabelWithString: value)
+        field.isSelectable = false
+        field.textColor = color
+        let line = NSMutableAttributedString(attributedString: Phosphor.kerned(value, color: color, size: size,
+                                                                               kern: kern))
+        if glow { line.addAttribute(.shadow, value: Style.glow, range: NSRange(location: 0, length: line.length)) }
+        field.attributedStringValue = line
+        field.preferredMaxLayoutWidth = width
+        let fitted = field.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude))
+        let laid = line.boundingRect(with: NSSize(width: width, height: .greatestFiniteMagnitude),
+                                     options: [.usesLineFragmentOrigin, .usesFontLeading])
+        field.frame = NSRect(x: x, y: y, width: width, height: ceil(max(fitted.height, laid.height + 2)))
+        return field
+    }
+
+    // MARK: - playback
+
+    private func makePlayer() {
+        guard keyboard != nil else { return }
+        let player = FeatureTourPlayer(count: chordItems.count, mode: playback, reduceMotion: reduceMotion())
+        player.onChange = { [weak self] in self?.showFrame() }
+        self.player = player
+        showFrame()
+    }
+
+    private func showFrame() {
+        guard let state = player?.state, chordItems.indices.contains(state.item) else { return }
+        let item = chordItems[state.item]
+        keyboard?.item = item
+        keyboard?.phase = state.phase
+        keyboardCaption?.stringValueKeepingStyle = item.caption
+        keyboard?.setAccessibilityLabel(item.caption)
+        for (number, target) in rowTargets.enumerated() { target.isCurrent = number == state.item }
+    }
+
+    /// The controller says whether this is the page on screen.
+    func setInstalled(_ installed: Bool) {
+        isInstalled = installed
+        updatePlayback(.installed)
+    }
+
+    /// The one decision on whether the timer runs. Idempotent, so every event may call it.
+    func updatePlayback(_ trigger: FeatureTourPlaybackTrigger) {
+        updatePlayback(trigger, in: window)
+    }
+
+    private func updatePlayback(_ trigger: FeatureTourPlaybackTrigger, in window: NSWindow?) {
+        player?.update(on: trigger,
+                       facts: FeatureTourPlaybackFacts(installed: isInstalled, host: window.map(hostState)),
+                       reduceMotion: reduceMotion())
+    }
+
+    private static let windowEvents: [(NSNotification.Name, Selector)] = [
+        (NSWindow.didChangeOcclusionStateNotification, #selector(FeatureTourPageView.occlusionChanged)),
+        (NSWindow.didMiniaturizeNotification, #selector(FeatureTourPageView.windowMiniaturized)),
+        (NSWindow.didDeminiaturizeNotification, #selector(FeatureTourPageView.windowDeminiaturized)),
+        (NSWindow.willCloseNotification, #selector(FeatureTourPageView.windowClosing)),
+    ]
+    private static let appEvents: [(NSNotification.Name, Selector)] = [
+        (NSApplication.didHideNotification, #selector(FeatureTourPageView.appWasHidden)),
+        (NSApplication.didUnhideNotification, #selector(FeatureTourPageView.appWasUnhidden)),
+    ]
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        for (name, _) in Self.windowEvents + Self.appEvents {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
+        NSWorkspace.shared.notificationCenter.removeObserver(
+            self, name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        updatePlayback(.movingToWindow, in: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window, player != nil {
+            for (name, action) in Self.windowEvents {
+                NotificationCenter.default.addObserver(self, selector: action, name: name, object: window)
+            }
+            for (name, action) in Self.appEvents {
+                NotificationCenter.default.addObserver(self, selector: action, name: name, object: nil)
+            }
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(motionSettingChanged),
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+        }
+        updatePlayback(.movedToWindow)
+    }
+
+    @objc private func occlusionChanged() { updatePlayback(.occlusionChanged) }
+    @objc private func windowMiniaturized() { updatePlayback(.miniaturized) }
+    @objc private func windowDeminiaturized() { updatePlayback(.deminiaturized) }
+    @objc private func windowClosing() { updatePlayback(.windowClosing) }
+    @objc private func appWasHidden() { updatePlayback(.appHidden) }
+    @objc private func appWasUnhidden() { updatePlayback(.appUnhidden) }
+    @objc private func motionSettingChanged() { updatePlayback(.reduceMotionChanged) }
 
     /// D7's permission ticks, in the first-run permissions screen's own words (GRANTED / NEEDED).
     private func addPermissions(at y: CGFloat, width: CGFloat) -> CGFloat {
@@ -628,6 +857,57 @@ final class FeatureTourPageView: NSView {
     @objc private func openSettingClicked() {
         guard let tab = page.settingsLink else { return }
         onOpenSetting?(tab)
+    }
+}
+
+/// A transparent click target over one row of the keys card; the row on the keyboard wears an outline. Not a button:
+/// the row's own labels stay labels.
+final class FeatureTourRowTarget: NSView {
+    var onClick: (() -> Void)?
+    var isCurrent = false { didSet { if isCurrent != oldValue { needsDisplay = true } } }
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("no coder") }
+
+    /// A click works while another app is in front, as playback does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isCurrent else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        Phosphor.green.withAlphaComponent(0.35).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+}
+
+private extension NSTextField {
+    /// New words in the label's own type.
+    var stringValueKeepingStyle: String {
+        get { stringValue }
+        set {
+            let attributes = attributedStringValue.length > 0
+                ? attributedStringValue.attributes(at: 0, effectiveRange: nil) : [:]
+            attributedStringValue = NSAttributedString(string: newValue, attributes: attributes)
+        }
     }
 }
 

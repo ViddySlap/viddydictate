@@ -14,7 +14,8 @@ import Cocoa
 /// (default 1), so a second shell can run the printed `screencapture -o -l <windowNumber> <file>`. It also tries
 /// an in-process capture of that window with `CGWindowListCreateImage` and says whether it worked: that call can
 /// need Screen Recording permission, and newer SDKs mark it unavailable, so it is looked up at run time and its
-/// failure is reported, not failed. Exit 0 when every page was shown on screen in the tour window.
+/// failure is reported, not failed. The chord keyboard plays here as it does for a user, and a page whose window is
+/// visible but whose keyboard did not start fails. Exit 0 when every page was shown on screen in the tour window.
 enum FeatureTourOnscreenProof {
     static func run(outDir: String, hold: TimeInterval) -> Bool {
         // Line-buffered, so a worker tailing this output sees each window number while the page is still up.
@@ -28,8 +29,10 @@ enum FeatureTourOnscreenProof {
         app.setActivationPolicy(.accessory)
         app.finishLaunching()
 
-        let tour = FeatureTourRenderCases.controller()
+        let tour = FeatureTourRenderCases.controller(playback: .live,
+                                                     reduceMotion: FeatureTourWindowController.reduceMotionLive)
         var shown = 0
+        var stuck = 0
         var inProcess = 0
         for index in tour.pages.indices {
             tour.show(page: index)
@@ -43,6 +46,13 @@ enum FeatureTourOnscreenProof {
             }
             shown += 1
             window.displayIfNeeded()
+            if let page = tour.installedPage, page.player != nil {
+                let visible = window.occlusionState.contains(.visible)
+                let still = FeatureTourWindowController.reduceMotionLive()
+                print("[feature-tour-onscreen-proof]   keyboard: playing=\(page.isPlaybackRunning) "
+                    + "windowVisible=\(visible) reduceMotion=\(still)")
+                if visible && !still && !page.isPlaybackRunning { stuck += 1 }
+            }
             print("[feature-tour-onscreen-proof] page \(index + 1) of \(tour.pages.count) "
                 + "\(tour.pages[index].id) windowNumber=\(window.windowNumber) "
                 + "appearance=\(window.effectiveAppearance.name.rawValue) "
@@ -54,9 +64,9 @@ enum FeatureTourOnscreenProof {
         }
         app.windows.first { $0.title == FeatureTour.windowTitle }?.close()
         pump(0.1)
-        let ok = shown == tour.pages.count
+        let ok = shown == tour.pages.count && stuck == 0
         print("[feature-tour-onscreen-proof] \(ok ? "PASS" : "FAIL"): \(shown) of \(tour.pages.count) pages shown "
-            + "on screen; in-process capture worked for \(inProcess) of \(tour.pages.count)")
+            + "on screen; in-process capture worked for \(inProcess) of \(tour.pages.count); \(stuck) visible keyboard(s) not playing")
         return ok
     }
 

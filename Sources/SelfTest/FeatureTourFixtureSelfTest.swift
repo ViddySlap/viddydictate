@@ -18,6 +18,8 @@ import Foundation
 ///   tap is not.
 /// - **The chord keyboard** (`FeatureTourKeyboardSelfTest`): the chord items, where each key is drawn, what each
 ///   phase paints, and the key rects at both scales.
+/// - **The keyboard on the pages** (`FeatureTourPlaybackSelfTest`): the playback state, when its timer runs, the keys
+///   card's layout arithmetic, and the pixel check's verdict.
 ///
 /// No window, no Settings write, no store: the first-show rule is pure, fed by `FirstRunSetupLaunchRule` over
 /// hand-built snapshots. The AppKit half is `--feature-tour-render`.
@@ -58,6 +60,8 @@ enum FeatureTourFixtureSelfTest {
         checkPractice(reporter)
         print("--- the chord keyboard: items, places, paint, geometry ---")
         FeatureTourKeyboardSelfTest.check(reporter)
+        print("--- the chord keyboard on the pages: playback, timer, layout ---")
+        FeatureTourPlaybackSelfTest.check(reporter)
         checkNegativeControls(reporter)
 
         print("\n=== RESULT ===")

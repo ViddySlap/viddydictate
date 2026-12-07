@@ -328,6 +328,9 @@ enum FeatureTour {
         label.hasPrefix("\u{21E7}") ? String(label.dropFirst()) : label
     }
 
+    /// The Cancel row's key chip: the wakeup as it is held, then the fixed key.
+    static func cancelChipLabel(map: HotkeyMap) -> String { "\(heldWakeup(map).label) \(cancelKey.label)" }
+
     /// One item per slot in the page's `commands`, in order, plus Dictation's Cancel item after Lock.
     static func chordItems(page: FeatureTourPage, map: HotkeyMap) -> [ChordItem] {
         var items = page.commands.map { chordItem($0, page: page, map: map) }
