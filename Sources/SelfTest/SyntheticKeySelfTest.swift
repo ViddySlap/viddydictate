@@ -279,6 +279,7 @@ enum SyntheticKeySelfTest {
             retLeftReview != nil && reviewActions.isEmpty)
 
         heldStateRows(reporter)
+        owedReleaseRows(reporter)
         cardKeyWakeupRows(reporter)
 
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
@@ -287,11 +288,11 @@ enum SyntheticKeySelfTest {
 
     @discardableResult
     private static func send(_ monitor: HotkeyMonitor, _ type: CGEventType, code: CGKeyCode = 0,
-                             flags: UInt64 = 0) -> Bool {
+                             flags: UInt64 = 0, settle: Bool = true) -> Bool {
         let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type != .keyUp)!
         e.flags = CGEventFlags(rawValue: flags)
         let swallowed = monitor.selfTestHandle(type: type, event: e) == nil
-        drain()   // a capture's callback (the rebind) is delivered on main, as in the app
+        if settle { drain() }   // a capture's callback (the rebind) is delivered on main, as in the app
         return swallowed
     }
 
@@ -382,8 +383,10 @@ enum SyntheticKeySelfTest {
 
         let letGo = Rig()
         letGo.capture(into: true)
-        send(letGo.monitor, .keyDown, code: 40)
-        send(letGo.monitor, .keyUp, code: 40)
+        // No drain between the two: the key-up reaches the tap before the captured binding is applied.
+        send(letGo.monitor, .keyDown, code: 40, settle: false)
+        send(letGo.monitor, .keyUp, code: 40, settle: false)
+        drain()
         let letGoEsc = letGo.esc(0)
         reporter.record("capture-rebind: a newly captured regular wakeup already released is not held",
             !letGoEsc.swallowed && letGoEsc.cancels == 0)
@@ -422,6 +425,61 @@ enum SyntheticKeySelfTest {
                     && !absent.swallowed && absent.cancels == 0
                     && !unrelated.swallowed && unrelated.cancels == 0)
         }
+    }
+
+    /// A wakeup press that was sent on gets its release sent, whatever a capture or a rebind did meanwhile.
+    private static func owedReleaseRows(_ reporter: SelfTestReporter) {
+        let right: UInt64 = 0x80040, left: UInt64 = 0x80020
+        let shift = CGEventFlags.maskShift.rawValue | 0x04
+        let backslash = KeySpec.regular(keyCode: 42, label: "\\")
+
+        let rebound = Rig()
+        send(rebound.monitor, .flagsChanged, flags: right)
+        rebound.capture(into: true)
+        send(rebound.monitor, .flagsChanged, flags: right | shift)
+        send(rebound.monitor, .flagsChanged, flags: right)   // bare Shift is captured on its release
+        let stillOwed = rebound.log == ["down"]
+        send(rebound.monitor, .flagsChanged, flags: 0)
+        reporter.record("owed-release: a take's modifier press sends its release after the wakeup is rebound under it",
+            rebound.monitor.map.wakeup.code == 0x04 && stillOwed && rebound.log == ["down", "up"])
+
+        let cancelled = Rig()
+        send(cancelled.monitor, .flagsChanged, flags: right)
+        cancelled.capture()
+        send(cancelled.monitor, .flagsChanged, flags: 0)
+        let sentAtOnce = cancelled.log == ["down", "up"]
+        send(cancelled.monitor, .keyDown, code: 53)
+        send(cancelled.monitor, .keyUp, code: 53)
+        send(cancelled.monitor, .flagsChanged, flags: left)
+        send(cancelled.monitor, .flagsChanged, flags: 0)
+        reporter.record("owed-release: a take's press released during a capture sends its release then, and only once",
+            sentAtOnce && cancelled.log == ["down", "up"])
+
+        let regular = Rig(wakeup: backslash)
+        send(regular.monitor, .keyDown, code: 42)
+        regular.capture(into: true)
+        send(regular.monitor, .keyDown, code: 40)
+        send(regular.monitor, .keyUp, code: 40)
+        let regularUpTaken = send(regular.monitor, .keyUp, code: 42)
+        reporter.record("owed-release: a take's regular-key press sends its release after a rebind, and the key-up is swallowed",
+            regularUpTaken && regular.log == ["down", "up"])
+
+        let regularInCapture = Rig(wakeup: backslash)
+        send(regularInCapture.monitor, .keyDown, code: 42)
+        regularInCapture.capture()
+        send(regularInCapture.monitor, .keyUp, code: 42)
+        reporter.record("owed-release: a take's regular-key press released during a capture sends its release",
+            regularInCapture.log == ["down", "up"])
+
+        let second = Rig()
+        send(second.monitor, .flagsChanged, flags: right)
+        second.monitor.map.wakeup = backslash
+        send(second.monitor, .keyDown, code: 42, flags: right)
+        send(second.monitor, .keyUp, code: 42, flags: right)
+        let newPair = second.log == ["down", "down", "up"]
+        send(second.monitor, .flagsChanged, flags: 0)
+        reporter.record("owed-release: pressing the new wakeup does not lose the release the old press is owed",
+            newPair && second.log == ["down", "down", "up", "up"])
     }
 
     /// A rebound wakeup that is also an ask-card key acts as the wakeup on a card.
