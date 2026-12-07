@@ -113,7 +113,7 @@ enum FeatureTour {
                 "Bullseye on: they aim for the field you started in. If it has changed, they may land in a similar field in that app, or be copied.",
                 "Hold {wakeup} and tap {bullseyeToggle} to switch. It counts from your next dictation and stays set after a restart.",
             ],
-            nonObvious: "A small target in the pill means bullseye is on. Email and your own replace-in-place modes aim for the starting field either way, but a sticky note you've switched to takes the text instead.",
+            nonObvious: "A small target in the pill means bullseye is on. Email and your own replace-in-place modes aim for the starting field either way. But if you didn't start in a sticky note and one is the active window when the text arrives, that note takes it.",
             commands: [.wakeup, .command(.bullseyeToggle)],
             settingsLink: .hotkeys),
         FeatureTourPage(
