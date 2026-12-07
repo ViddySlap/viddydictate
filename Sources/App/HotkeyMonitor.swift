@@ -92,8 +92,8 @@ final class HotkeyMonitor {
     var onPasteWhileArmed: (() -> Void)?
 
     /// Take controls (notes-bullseye BT5). While `takeActive` (a dictation take is recording / locked / in its
-    /// final processing) the tap swallows Option+Esc and routes it to `onCancelTake`, so Option+Esc aborts the
-    /// in-progress take instead of reaching the focused app. When no take is active, or Option is not held,
+    /// final processing) the tap swallows wakeup+Esc and routes it to `onCancelTake`, so wakeup+Esc aborts the
+    /// in-progress take instead of reaching the focused app. When no take is active, or the wakeup is not held,
     /// Escape passes through as a normal key. Mirrored from the controller's `setActive`. The transient pickers
     /// above take Escape priority (their blocks run first), so an Esc during the A/B / level pick cancels the
     /// pick, not the whole take.
@@ -102,7 +102,7 @@ final class HotkeyMonitor {
     var onCancelTake: (() -> Void)?
 
     /// VDASK-3 ask-back. `askCardActive`: a question card is up. The tap then swallows up / down / Return / Esc
-    /// (Option+Esc too) and routes them to `onAskBackKey`, and sends the wakeup key's press and release to
+    /// (wakeup+Esc too) and routes them to `onAskBackKey`, and sends the wakeup key's press and release to
     /// `onAskCardOptionDown` / `onAskCardOptionUp` (tap counting and hold detection live in `AskBackFlow`)
     /// instead of `onRightOptionDown` / `onRightOptionUp`. `askReviewActive`: the review call is running; only
     /// plain Esc is taken (it skips the review). With both false nothing here swallows or reroutes anything.
@@ -291,7 +291,8 @@ final class HotkeyMonitor {
                                                                        control: f.contains(.maskControl),
                                                                        option: f.contains(.maskAlternate)),
                            autorepeat: autorepeat) { return nil }
-        if keyTakenBeforeWakeup(keyCode: keyCode, optionHeld: event.flags.contains(.maskAlternate)) { return nil }
+        if keyTakenBeforeWakeup(keyCode: keyCode, wakeupDown: wakeupDown(for: f),
+                                optionHeld: f.contains(.maskAlternate)) { return nil }
 
         let w = map.wakeup
         // Regular-key wakeup: latch on its keyDown (swallow autorepeat), fire once.
@@ -324,18 +325,22 @@ final class HotkeyMonitor {
 
     /// The first three key steps of the tap, in priority order; true means the key is swallowed. Internal so the
     /// headless controller trace test can drive the routing without a CGEvent tap.
-    func keyTakenBeforeWakeup(keyCode: Int64, optionHeld: Bool) -> Bool {
+    func keyTakenBeforeWakeup(keyCode: Int64, wakeupDown: Bool, optionHeld: Bool = false) -> Bool {
         // Transient pickers take priority over take-cancel and normal hotkeys. Matching navigation
         // keys are swallowed so they never reach the focused field.
         if dispatchModalPickerKey(keyCode) { return true }
 
-        // VDASK-3: the ask-back card (and, for plain Esc, the review wait). Nothing is taken when neither is up.
-        if takeAskBackKey(keyCode: keyCode, optionHeld: optionHeld) { return true }
+        // An Option that is not the wakeup is no key of ours: that Esc is the focused app's. It is neither a cancel
+        // nor a plain Esc (which would skip a review or decide a card).
+        if keyCode == escapeKeyCode, optionHeld, !wakeupDown { return false }
 
-        // BT5: Option+Esc aborts an in-progress take. Only while a take is active (recording / locked / final
-        // processing) AND Option is held; otherwise Esc is a normal key and passes through. Placed AFTER the
+        // VDASK-3: the ask-back card (and, for plain Esc, the review wait). Nothing is taken when neither is up.
+        if takeAskBackKey(keyCode: keyCode, wakeupDown: wakeupDown) { return true }
+
+        // BT5: wakeup+Esc aborts an in-progress take. Only while a take is active (recording / locked / final
+        // processing) AND the configured wakeup is held; otherwise Esc is a normal key and passes through. Placed AFTER the
         // picker blocks so an Esc during the A/B / level pick cancels the pick (handled above), not the whole take.
-        if NotesUndoLogic.escapeAborts(keyCode: keyCode, optionHeld: optionHeld, isTakeActive: takeActive) {
+        if NotesUndoLogic.escapeAborts(keyCode: keyCode, wakeupDown: wakeupDown, isTakeActive: takeActive) {
             DispatchQueue.main.async { self.onCancelTake?() }
             return true   // swallow so Esc never reaches the focused app while a take is being canceled
         }
@@ -344,11 +349,33 @@ final class HotkeyMonitor {
 
     /// The ask-back key step of the tap: true means the key is swallowed (and the action is sent to the flow on
     /// main); false means it passes on to the normal handling untouched. Internal for the trace test.
-    func takeAskBackKey(keyCode: Int64, optionHeld: Bool) -> Bool {
-        guard let action = AskBackKeyRouter.route(keyCode: keyCode, optionHeld: optionHeld,
+    func takeAskBackKey(keyCode: Int64, wakeupDown: Bool) -> Bool {
+        guard let action = AskBackKeyRouter.route(keyCode: keyCode, wakeupDown: wakeupDown,
                                                   cardUp: askCardActive, reviewing: askReviewActive) else { return false }
         DispatchQueue.main.async { self.onAskBackKey?(action) }
         return true
+    }
+
+    /// Whether the CONFIGURED wakeup is down for a key event carrying `flags`: the one modifier of ViddyDictate's
+    /// own key controls. `wakeupHeld` is the tracked state and tells left from right. A modifier wakeup must also
+    /// still show in the event's own flags: its release can be lost (tap timeout, rebinding capture), and a stale
+    /// `wakeupHeld` must not turn a plain Esc into a cancel. A regular-key wakeup has only the tracked state.
+    func wakeupDown(for flags: CGEventFlags) -> Bool {
+        guard wakeupHeld else { return false }
+        guard map.wakeup.isModifier, let family = Self.modifierFamily(deviceMask: map.wakeup.code) else { return true }
+        return flags.contains(family)
+    }
+
+    /// The side-less flag that goes with a `KeyNaming.modifiers` device mask.
+    private static func modifierFamily(deviceMask: Int64) -> CGEventFlags? {
+        switch deviceMask {
+        case 0x40, 0x20:   return .maskAlternate
+        case 0x10, 0x08:   return .maskCommand
+        case 0x2000, 0x01: return .maskControl
+        case 0x04, 0x02:   return .maskShift
+        case 0x800000:     return .maskSecondaryFn
+        default:           return nil
+        }
     }
 
     // BEGIN askvoice-step (the Linux oracle cuts this region out and runs it)

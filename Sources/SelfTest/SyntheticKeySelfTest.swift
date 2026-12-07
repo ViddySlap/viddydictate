@@ -188,17 +188,94 @@ enum SyntheticKeySelfTest {
         reporter.record("synthetic keys: plain Esc with a take active does not cancel and passes through",
             retPlainEsc != nil && plainCancel == 0)
 
-        // Row 14 (option-esc, was row 11): Option+Esc (keyCode 53, .maskAlternate) with a take active DOES cancel and is swallowed.
-        var optionCancel = 0
-        let monitorOptionEsc = HotkeyMonitor()
-        monitorOptionEsc.takeActive = true
-        monitorOptionEsc.onCancelTake = { optionCancel += 1 }
-        let optionEsc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
-        optionEsc.flags = .maskAlternate
-        let retOptionEsc = monitorOptionEsc.selfTestHandle(type: .keyDown, event: optionEsc)
+        // Row 14 on (VDONEKEY): only the CONFIGURED wakeup makes Esc a take cancel. Each row presses its keys through
+        // the tap's own handler, then taps Esc with the flags that hardware would put on it.
+        let rightOption = CGEventFlags.maskAlternate.rawValue | 0x40
+        let leftOption = CGEventFlags.maskAlternate.rawValue | 0x20
+        let rightCommand = CGEventFlags.maskCommand.rawValue | 0x10
+        func escTap(wakeup: KeySpec? = nil, modifier: UInt64 = 0, regular: CGKeyCode? = nil,
+                    releaseRegular: Bool = false, escFlags: UInt64? = nil) -> (cancels: Int, swallowed: Bool) {
+            var cancels = 0
+            let monitor = HotkeyMonitor()
+            if let wakeup = wakeup { monitor.map.wakeup = wakeup }
+            monitor.takeActive = true
+            monitor.onCancelTake = { cancels += 1 }
+            if modifier != 0 {
+                let mod = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+                mod.flags = CGEventFlags(rawValue: modifier)
+                _ = monitor.selfTestHandle(type: .flagsChanged, event: mod)
+            }
+            if let code = regular {
+                let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
+                _ = monitor.selfTestHandle(type: .keyDown, event: down)
+                if releaseRegular {
+                    let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!
+                    _ = monitor.selfTestHandle(type: .keyUp, event: up)
+                }
+            }
+            let esc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
+            esc.flags = CGEventFlags(rawValue: escFlags ?? modifier)
+            let swallowed = monitor.selfTestHandle(type: .keyDown, event: esc) == nil
+            drain()
+            return (cancels, swallowed)
+        }
+        let right = escTap(modifier: rightOption)
+        reporter.record("synthetic keys: right Option (default wakeup) + Esc with a take active cancels and is swallowed",
+            right.swallowed && right.cancels == 1)
+        let left = escTap(modifier: leftOption)
+        reporter.record("synthetic keys: left Option + Esc with a take active does not cancel and passes through",
+            !left.swallowed && left.cancels == 0)
+        let command = KeySpec.modifier(mask: 0x10, label: "right \u{2318}")
+        let rebound = escTap(wakeup: command, modifier: rightCommand)
+        reporter.record("synthetic keys: a rebound modifier wakeup + Esc cancels",
+            rebound.swallowed && rebound.cancels == 1)
+        let oldKey = escTap(wakeup: command, modifier: rightOption)
+        reporter.record("synthetic keys: with a rebound wakeup, Option + Esc passes through",
+            !oldKey.swallowed && oldKey.cancels == 0)
+        let regularKey = KeySpec.regular(keyCode: 42, label: "W")
+        let held = escTap(wakeup: regularKey, regular: 42)
+        reporter.record("synthetic keys: a rebound regular-key wakeup held + Esc cancels",
+            held.swallowed && held.cancels == 1)
+        let released = escTap(wakeup: regularKey, regular: 42, releaseRegular: true)
+        reporter.record("synthetic keys: after the regular-key wakeup is released Esc passes through",
+            !released.swallowed && released.cancels == 0)
+        let lost = escTap(modifier: rightOption, escFlags: 0)
+        reporter.record("synthetic keys: a lost wakeup release does not turn a plain Esc into a cancel",
+            !lost.swallowed && lost.cancels == 0)
+        let untracked = escTap(escFlags: rightOption)
+        reporter.record("synthetic keys: Esc flags alone, with the wakeup never seen going down, do not cancel",
+            !untracked.swallowed && untracked.cancels == 0)
+
+        // The same Esc on an ask card: the action the flow receives, which a voice answer in progress tells apart.
+        func cardEsc(_ modifier: UInt64) -> AskBackKeyAction? {
+            var got: AskBackKeyAction?
+            let monitor = HotkeyMonitor()
+            monitor.askCardActive = true
+            monitor.onAskBackKey = { got = $0 }
+            let mod = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+            mod.flags = CGEventFlags(rawValue: modifier)
+            _ = monitor.selfTestHandle(type: .flagsChanged, event: mod)
+            let esc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
+            esc.flags = CGEventFlags(rawValue: modifier)
+            _ = monitor.selfTestHandle(type: .keyDown, event: esc)
+            drain()
+            return got
+        }
+        reporter.record("synthetic keys: on an ask card the wakeup + Esc is wakeup+Esc", cardEsc(rightOption) == .wakeupEsc)
+        reporter.record("synthetic keys: on an ask card left Option + Esc is not the card's and passes through",
+            cardEsc(leftOption) == nil)
+        reporter.record("synthetic keys: on an ask card plain Esc is still plain Esc", cardEsc(0) == .esc)
+        var reviewActions: [AskBackKeyAction] = []
+        let monitorReview = HotkeyMonitor()
+        monitorReview.askReviewActive = true
+        monitorReview.takeActive = true
+        monitorReview.onAskBackKey = { reviewActions.append($0) }
+        let leftEsc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
+        leftEsc.flags = CGEventFlags(rawValue: leftOption)
+        let retLeftReview = monitorReview.selfTestHandle(type: .keyDown, event: leftEsc)
         drain()
-        reporter.record("synthetic keys: Option+Esc with a take active cancels and is swallowed",
-            retOptionEsc == nil && optionCancel == 1)
+        reporter.record("synthetic keys: left Option + Esc during a review passes through and does not skip it",
+            retLeftReview != nil && reviewActions.isEmpty)
 
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
         return reporter.passed

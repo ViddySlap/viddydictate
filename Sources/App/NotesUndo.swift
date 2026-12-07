@@ -45,12 +45,12 @@ enum NotesUndoLogic {
         return .foreign
     }
 
-    /// Whether Option+Esc should ABORT the current take. It cancels only while a take is actually in flight
-    /// (recording, hands-free locked, or the final transcribe/cleanup processing) AND Option is held AND the
+    /// Whether wakeup+Esc should ABORT the current take. It cancels only while a take is actually in flight
+    /// (recording, hands-free locked, or the final transcribe/cleanup processing) AND the configured wakeup is held AND the
     /// key is Esc — otherwise Esc is a normal key and passes through to the focused app. Nothing lands on an
     /// abort. Mirrors the `takeActive` gate the tap swallows on.
-    static func escapeAborts(keyCode: Int64, optionHeld: Bool, isTakeActive: Bool) -> Bool {
-        isTakeActive && keyCode == 53 && optionHeld
+    static func escapeAborts(keyCode: Int64, wakeupDown: Bool, isTakeActive: Bool) -> Bool {
+        isTakeActive && keyCode == 53 && wakeupDown
     }
 
     /// Splice: replace `doc[from, to)` (clamped) with `insert`, character-wise. A pure model of the CodeMirror

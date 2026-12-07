@@ -33,7 +33,7 @@ extension DictationController {
             reacquireLatch()
         }
 
-        // A review or write is cancelable exactly like a dictation take's (Option+Esc). The audio is gone
+        // A review or write is cancelable exactly like a dictation take's (wakeup+Esc). The audio is gone
         // (Option+P discarded its incidental take), but the take-active flag is what routes that chord.
         setActive(true)
 
@@ -275,7 +275,9 @@ extension DictationController {
         panel.onChoose = { [weak self] id, index in self?.askFlow?.click(cardID: id, option: index) }
         hud.setThinking(false)
         hud.hide()
-        panel.show(card, anchor: askAnchor)
+        var shown = card
+        shown.wakeupLabel = hotkey.map.wakeup.label
+        panel.show(shown, anchor: askAnchor)
         hotkey.askCardActive = true
         heldKick()
         note("answer the question")
@@ -334,7 +336,7 @@ extension DictationController {
         }
     }
 
-    /// Esc (with Option) while the press that started a hold-on-a-card is still down: throw the new take away
+    /// Esc (with the wakeup held) while the press that started a hold-on-a-card is still down: throw the new take away
     /// silently (no toast, no History entry, no generation bump, so the old take's late write still lands) and
     /// resume the old take as agent-decides.
     func resumeParkedOldTake(_ parked: AskBackFlow) {
@@ -348,7 +350,7 @@ extension DictationController {
             refreshAskBackToggle()
         }
         teardownTake(.full)
-        setActive(true)            // the old take is in flight again: Option+Esc must still be able to cancel it
+        setActive(true)            // the old take is in flight again: wakeup+Esc must still be able to cancel it
         hud.setThinking(false)
         hud.hide()
         if let saved = saved {

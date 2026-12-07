@@ -551,14 +551,14 @@ extension NotesProbe {
         // locked, plus a bundled-island + source shipping check that the JS half actually ships.
         typealias U = NotesUndoLogic
 
-        // 13e-i. Option+Esc aborts ONLY while a take is active (recording / locked / final processing) AND Option
+        // 13e-i. Wakeup+Esc aborts ONLY while a take is active (recording / locked / final processing) AND the wakeup
         // is held AND the key is Esc; otherwise Esc is a normal key that passes through to the focused app.
         check("take controls: plain Esc no longer aborts a take",
-              !U.escapeAborts(keyCode: 53, optionHeld: false, isTakeActive: true))
-        check("take controls: Option+Esc aborts while a take is active",
-              U.escapeAborts(keyCode: 53, optionHeld: true, isTakeActive: true))
-        check("take controls: Option+Esc passes through when no take is active",
-              !U.escapeAborts(keyCode: 53, optionHeld: true, isTakeActive: false))
+              !U.escapeAborts(keyCode: 53, wakeupDown: false, isTakeActive: true))
+        check("take controls: wakeup+Esc aborts while a take is active",
+              U.escapeAborts(keyCode: 53, wakeupDown: true, isTakeActive: true))
+        check("take controls: wakeup+Esc passes through when no take is active",
+              !U.escapeAborts(keyCode: 53, wakeupDown: true, isTakeActive: false))
 
         // 13e-ii. Option+Z routing: a note delivery (non-empty pending note id) routes to the notes reach-back;
         // a foreign / clipboard landing (nil or empty id) falls to the existing foreign-app tier.
