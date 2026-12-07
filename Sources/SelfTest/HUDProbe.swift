@@ -214,6 +214,11 @@ enum HUDProbe {
         check("chip-hidden-when-pill-hidden (Raw, nothing locked)",
               !hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect false, false")
+        // Locking with ask-back already on: the placement alone shows the chip, with no state push after it.
+        hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
+        check("chip-shown-when-lock-only (S5)", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
+              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, true")
+        hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setAskBackToggle(off)
         hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
         check("chip-hidden-when-ask-back-not-on", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
@@ -230,10 +235,28 @@ enum HUDProbe {
         hud.setAskBackToggle(off)
         check("chip-hides-on-a-state-change-alone", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        // Move and widen the shown pill while the chip is off, then turn it on with no further placement.
+        let capBeforeOff = hud.infoPillFrameForTesting
+        hud.pointerProviderForTesting = { NSPoint(x: vf.minX + 300, y: vf.maxY - 350) }
+        hud.followTickForTesting()
+        hud.setBullseyeArmed(true)
+        let capMoved = hud.infoPillFrameForTesting
+        hud.setAskBackToggle(on)
+        let chipReopened = hud.askBackChipFrameForTesting
+        check("chip-reopens-beside-the-pill-where-it-is-now (S3)",
+              hud.askBackChipPanelVisibleForTesting
+                && !approx(capMoved.maxX, capBeforeOff.maxX) && !approx(capMoved.midY, capBeforeOff.midY)
+                && approx(chipReopened.minX - capMoved.maxX, AskBackChipRules.gap)
+                && approx(chipReopened.midY, capMoved.midY),
+              "chip=\(chipReopened) capsule=\(capMoved) (was \(capBeforeOff))")
+        hud.setAskBackToggle(off)
+        hud.setBullseyeArmed(false)
+        hud.pointerProviderForTesting = { NSPoint(x: vf.minX + 400, y: vf.maxY - 200) }
+        hud.followTickForTesting()
         hud.setAskBackToggle(on)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: true, level: 1)
-        check("chip-shown-when-cleanup", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
+        check("chip-shown-at-tighten", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
         let capCleanup = hud.infoPillFrameForTesting
         let chipCleanup = hud.askBackChipFrameForTesting
@@ -241,6 +264,13 @@ enum HUDProbe {
               chipCleanup.minX >= capCleanup.maxX + 2 && chipCleanup.minX <= capCleanup.maxX + 8
                 && approx(chipCleanup.midY, capCleanup.midY),
               "chip=\(chipCleanup) capsule=\(capCleanup) expect chip just right of the capsule, centred on it")
+        let outlined = AskBackToggleRules.state(enabled: true, level: .cleanup, provider: .claude)
+        hud.setCleanup(enabled: true, level: 0)
+        hud.setAskBackToggle(outlined)
+        check("chip-hidden-at-cleanup-outlined (S2)",
+              outlined.outlined && hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
+              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        hud.setAskBackToggle(on)
         hud.setCleanup(enabled: false, level: 0)
         hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
         hud.setBullseyeArmed(true)
@@ -370,6 +400,32 @@ enum HUDProbe {
               !hud.askBackChipHoldingForTesting
                 && approx(scopeAway.minX, expectedAway.x) && approx(scopeAway.minY, expectedAway.y),
               "holding=\(hud.askBackChipHoldingForTesting) scope=\(scopeAway) expect≈\(expectedAway)")
+
+        // Turning ask-back off under a resting pointer: the hidden chip reports no frame, so the next tick
+        // releases the hold. `onScreenFrame` is read from the HUD's own chip object (private, hence Mirror).
+        let chipObject = Mirror(reflecting: hud).children
+            .first { $0.label == "askBackChip" }?.value as? AskBackToggleChip
+        hud.pointerProviderForTesting = { start }
+        hud.show()
+        hud.followTickForTesting()
+        let frozeForOff = freezeChip(from: start)
+        let oldHit = hud.askBackChipFrameForTesting
+        let oldHitPoint = NSPoint(x: oldHit.midX, y: oldHit.midY)
+        hud.pointerProviderForTesting = { oldHitPoint }
+        hud.followTickForTesting()
+        let heldBeforeOff = hud.askBackChipHoldingForTesting
+        let frameBeforeOff = chipObject?.onScreenFrame
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude))
+        let frameAfterOff = chipObject?.onScreenFrame
+        let pillAfterOff = hud.infoPillShownForTesting
+        hud.followTickForTesting()
+        check("chip-off-under-the-pointer-releases-hold (S1)",
+              frozeForOff && heldBeforeOff && frameBeforeOff != nil && pillAfterOff && frameAfterOff == nil
+                && !hud.askBackChipHoldingForTesting,
+              "froze=\(frozeForOff) heldBefore=\(heldBeforeOff) frameBefore=\(String(describing: frameBeforeOff)) "
+                + "pill=\(pillAfterOff) frameAfter=\(String(describing: frameAfterOff)) holding=\(hud.askBackChipHoldingForTesting)")
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude))
+        hud.hide()
 
         // Hide clears the latch even after an active freeze.
         hud.pointerProviderForTesting = { start }

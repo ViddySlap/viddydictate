@@ -112,9 +112,16 @@ enum AskBackPillSelfTest {
         let lf = AskBackChipRules.frame(for: AskBackChipPlacement(capsule: cap, visible: vis, onRight: false), state: live, size: sz)
         check("chip: with the pill left of the scope the chip goes on the capsule's left end",
               lf?.maxX == cap.minX - AskBackChipRules.gap)
-        let edge = AskBackChipRules.frame(for: AskBackChipPlacement(
-            capsule: CGRect(x: 1380, y: 300, width: 50, height: 34), visible: vis, onRight: true), state: live, size: sz)
-        check("chip: stays inside the screen's visible frame", (edge?.maxX ?? 9999) <= vis.maxX)
+        // A display that does not start at the origin: x runs from 1440 to 3360.
+        let offset = CGRect(x: 1440, y: -180, width: 1920, height: 1080)
+        let rightEdge = AskBackChipRules.frame(for: AskBackChipPlacement(
+            capsule: CGRect(x: 3300, y: 300, width: 50, height: 34), visible: offset, onRight: true), state: live, size: sz)
+        check("chip: right overflow clamps to the screen's right edge",
+              rightEdge == CGRect(x: 3320, y: 303, width: 40, height: 28))
+        let leftEdge = AskBackChipRules.frame(for: AskBackChipPlacement(
+            capsule: CGRect(x: 1450, y: 300, width: 150, height: 34), visible: offset, onRight: false), state: live, size: sz)
+        check("chip: left overflow clamps to the screen's left edge",
+              leftEdge == CGRect(x: 1440, y: 303, width: 40, height: 28))
         // VDASK-5 repair round 2 (M1): the near-chip hold that makes the moving ? reachable.
         let chipRect = CGRect(x: 680, y: 450, width: 37, height: 28)
         var hold = AskBackChipHold()
