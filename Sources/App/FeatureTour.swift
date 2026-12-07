@@ -63,6 +63,28 @@ enum FeatureTourLiveStatus: String, CaseIterable {
     case practice
 }
 
+/// One chord the tour's keyboard acts out (VDTOUR "Chord items"), with its keys already placed from the page's map
+/// snapshot, so the same item always paints the same caps.
+struct ChordItem: Equatable {
+    /// The slot's placeholder token, or `cancelID`.
+    let id: String
+    /// The keys card's row label.
+    let label: String
+    /// The caps held down, wakeup first. A key with no place on the drawing is absent, and `drawable` is false.
+    let holds: [KeyPlace]
+    /// The cap tapped while they are held; nil for the wakeup-only item, or when the key has no place.
+    let tap: KeyPlace?
+    /// The wakeup-only item: its middle phase says "talk" instead of tapping a key.
+    let talk: Bool
+    /// The chord in words, with the live key names.
+    let caption: String
+    /// False when ANY key of the chord has no place: the keyboard then lights nothing at all.
+    let drawable: Bool
+
+    static let cancelID = "cancel"
+    static let cancelLabel = "Cancel the take"
+}
+
 enum FeatureTour {
 
     // MARK: - The pages
@@ -277,6 +299,59 @@ enum FeatureTour {
             rest = rest[rest.index(after: close)...]
         }
         return out + rest
+    }
+
+    // MARK: - Chord items (the keyboard's script)
+
+    /// Cancel is the wakeup plus this fixed key. Not a `HotkeyCommand` and not rebindable.
+    static let cancelKey = KeySpec.regular(keyCode: 53, label: "Esc")
+    /// The Shift a Shift-qualified chord is drawn holding.
+    private static let drawnShift = KeySpec.modifier(mask: 0x02, label: "Shift")
+
+    /// One item per slot in the page's `commands`, in order, plus Dictation's Cancel item after Lock.
+    static func chordItems(page: FeatureTourPage, map: HotkeyMap) -> [ChordItem] {
+        var items = page.commands.map { chordItem($0, page: page, map: map) }
+        if page.id == "dictation",
+           let lock = items.firstIndex(where: { $0.id == token(for: .command(.lock)) }) {
+            items.insert(chordItem(id: ChordItem.cancelID, label: ChordItem.cancelLabel, holding: [map.wakeup],
+                                   tapping: cancelKey,
+                                   caption: "Hold \(map.wakeup.label), tap \(cancelKey.label), let go"),
+                         at: lock + 1)
+        }
+        return items
+    }
+
+    private static func chordItem(_ slot: HotkeySlot, page: FeatureTourPage, map: HotkeyMap) -> ChordItem {
+        let wakeup = chordLabel(.wakeup, map: map)
+        switch slot {
+        case .wakeup where page.id == "ask-back":
+            // On this page the wakeup answers a card: a short tap picks, a hold starts a new take.
+            return chordItem(id: token(for: slot), label: wakeupRowLabel, holding: [], tapping: map.wakeup,
+                             caption: "Tap \(wakeup) once for the first answer, twice for the second; "
+                                 + "hold it to say your own")
+        case .wakeup:
+            return chordItem(id: token(for: slot), label: wakeupRowLabel, holding: [map.wakeup], tapping: nil,
+                             caption: "Hold \(wakeup), talk, let go")
+        case .command(let command):
+            let key = map.key(for: command)
+            let shifted = !key.isModifier && key.shift
+            var name = chordLabel(slot, map: map)
+            // The caption says Shift in words, so the label's own Shift glyph would say it twice.
+            if shifted && name.hasPrefix("\u{21E7}") { name.removeFirst() }
+            return chordItem(id: token(for: slot), label: command.label,
+                             holding: shifted ? [map.wakeup, drawnShift] : [map.wakeup], tapping: key,
+                             caption: "Hold \(wakeup)\(shifted ? " and Shift" : ""), tap \(name), let go")
+        }
+    }
+
+    /// Places a chord's keys. `tapping == nil` is the wakeup-only item, which talks.
+    private static func chordItem(id: String, label: String, holding: [KeySpec], tapping: KeySpec?,
+                                  caption: String) -> ChordItem {
+        let held = holding.map(FeatureTourKeyboard.place(for:))
+        let tapped = tapping.flatMap(FeatureTourKeyboard.place(for:))
+        return ChordItem(id: id, label: label, holds: held.compactMap { $0 }, tap: tapped, talk: tapping == nil,
+                         caption: caption,
+                         drawable: !held.contains(nil) && (tapping == nil || tapped != nil))
     }
 
     // MARK: - D10 coverage

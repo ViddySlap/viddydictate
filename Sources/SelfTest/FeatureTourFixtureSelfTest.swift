@@ -16,6 +16,8 @@ import Foundation
 ///   one-time macOS prompt, the memory budget and idle unload, and the MLX tip that ViddyDictate never sets.
 /// - **The practice box (D9)** says "Relaunch ViddyDictate, then try here." when the grants are on but this launch's
 ///   tap is not.
+/// - **The chord keyboard** (`FeatureTourKeyboardSelfTest`): the chord items, where each key is drawn, what each
+///   phase paints, and the key rects at both scales.
 ///
 /// No window, no Settings write, no store: the first-show rule is pure, fed by `FirstRunSetupLaunchRule` over
 /// hand-built snapshots. The AppKit half is `--feature-tour-render`.
@@ -54,6 +56,8 @@ enum FeatureTourFixtureSelfTest {
         checkLocalModelsPage(FeatureTour.pages, reporter)
         print("--- the practice box (D9) ---")
         checkPractice(reporter)
+        print("--- the chord keyboard: items, places, paint, geometry ---")
+        FeatureTourKeyboardSelfTest.check(reporter)
         checkNegativeControls(reporter)
 
         print("\n=== RESULT ===")
