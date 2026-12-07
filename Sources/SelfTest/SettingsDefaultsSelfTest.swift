@@ -36,6 +36,7 @@ enum SettingsDefaultsSelfTest {
         checkLaunchAgentIdentity(reporter)
         HUDPointerPlacementSelfTest.run(reporter)
         PasteTargetPlacementSelfTest.run(reporter)
+        CaptureExclusionSelfTest.run(reporter)
 
         print("\n=== RESULT ===")
         print(reporter.summaryLine(prefix: "Settings defaults"))

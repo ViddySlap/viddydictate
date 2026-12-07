@@ -101,6 +101,8 @@ enum Settings {
         // Local WAV ring for debugging real end-of-recording behavior. ON by default; the Audio tab
         // exposes both an off switch and a purge control. Independent of transcript history.
         static let retainDictationAudio = "retainDictationAudio"
+        // Hide the HUD-type windows from screenshots and recordings (VDHIDE). Read by `CaptureExclusion`.
+        static let hideHUDFromCapture = "hideHUDFromCapture"  // Bool, default false
         // Provider onboarding (Public V1 spec W4). Records that a text provider has been signed in at least
         // once, which is what makes the first-run window first-run-only: it appears before a user has ever had
         // a provider and never again after. NOT a "we showed it" flag - a user who dismisses it and then signs
@@ -195,6 +197,7 @@ enum Settings {
         static let clipboardHistoryMax = 25
         static let keepFullHistory = false   // L4: opt-in and off by default
         static let retainDictationAudio = true
+        static let hideHUDFromCapture = false   // opt-in: nothing changes until switched on
         static let providerOnboardingSatisfied = false   // a fresh install has never had a provider
         static let featureTourSeen = false               // a fresh install has not seen the tour
         static let featureTourLaunchClassified = false   // nor has any launch classified it yet
@@ -219,10 +222,11 @@ enum Settings {
     /// real dictation is in flight. Set by the controller around each take.
     static var isDictationActive = false
 
-    static func registerDefaults() {
+    /// The two migrations always act on the app's own defaults; `defaults` only names where to register.
+    static func registerDefaults(_ defaults: UserDefaults = d) {
         migrateHUDSizeKeys()
         removeOrphanedLiveViewKeys()
-        d.register(defaults: [
+        defaults.register(defaults: [
             K.sensitivity: Defaults.sensitivity,
             K.gain: Defaults.gain,
             K.reactivity: Defaults.reactivity,
@@ -265,6 +269,7 @@ enum Settings {
             K.clipboardHistoryMax: Defaults.clipboardHistoryMax,
             K.keepFullHistory: Defaults.keepFullHistory,
             K.retainDictationAudio: Defaults.retainDictationAudio,
+            K.hideHUDFromCapture: Defaults.hideHUDFromCapture,
             K.providerOnboardingSatisfied: Defaults.providerOnboardingSatisfied,
             K.featureTourSeen: Defaults.featureTourSeen,
             K.featureTourLaunchClassified: Defaults.featureTourLaunchClassified,
@@ -558,6 +563,13 @@ enum Settings {
     static var retainDictationAudio: Bool {
         get { d.bool(forKey: K.retainDictationAudio) }
         set { d.set(newValue, forKey: K.retainDictationAudio); notify() }
+    }
+
+    /// Hide the HUD-type windows from screenshots and recordings. They stay visible while the Deck mic
+    /// flag is on. `CaptureExclusion` applies a change to live windows through `didChange`.
+    static var hideHUDFromCapture: Bool {
+        get { d.bool(forKey: K.hideHUDFromCapture) }
+        set { d.set(newValue, forKey: K.hideHUDFromCapture); notify() }
     }
 
     /// Whether a text provider has ever been signed in on this machine. Written the first time a measurement
