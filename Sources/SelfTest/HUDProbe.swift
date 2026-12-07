@@ -207,8 +207,8 @@ enum HUDProbe {
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: false, level: 0)
         hud.show()
-        let on = AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude)
-        let off = AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude)
+        let on = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude)
+        let off = AskBackToggleRules.state(enabled: false, cleanupOn: true, level: .tighten, provider: .claude)
         hud.setAskBackToggle(on)
         // Each info-pill content set: with ask-back on, the chip is shown exactly when the pill is.
         check("chip-hidden-when-pill-hidden (Raw, nothing locked)",
@@ -223,6 +223,14 @@ enum HUDProbe {
         hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
         check("chip-hidden-when-ask-back-not-on", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        // VDASKCHIP b3: Raw with the stored level still at Summarize; the pill shows (locked), the chip must not.
+        hud.setCleanup(enabled: false, level: 2)
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: false, level: .summarize,
+                                                      provider: .claude))
+        check("chip-hidden-when-cleanup-off-at-summarize",
+              hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
+              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+        hud.setCleanup(enabled: false, level: 0)
         hud.setAskBackToggle(on)
         check("chip-shown-when-locked", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
@@ -264,7 +272,7 @@ enum HUDProbe {
               chipCleanup.minX >= capCleanup.maxX + 2 && chipCleanup.minX <= capCleanup.maxX + 8
                 && approx(chipCleanup.midY, capCleanup.midY),
               "chip=\(chipCleanup) capsule=\(capCleanup) expect chip just right of the capsule, centred on it")
-        let outlined = AskBackToggleRules.state(enabled: true, level: .cleanup, provider: .claude)
+        let outlined = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .cleanup, provider: .claude)
         hud.setCleanup(enabled: true, level: 0)
         hud.setAskBackToggle(outlined)
         check("chip-hidden-at-cleanup-outlined (S2)",
@@ -294,10 +302,10 @@ enum HUDProbe {
 
         // The chip and the full-box ? always show the same state; a greyed chip is not clickable.
         let states: [AskBackToggleState] = [
-            AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude),
-            AskBackToggleRules.state(enabled: false, level: .summarize, provider: .codex),
-            AskBackToggleRules.state(enabled: true, level: .cleanup, provider: .claude),
-            AskBackToggleRules.state(enabled: true, level: .tighten, provider: .local),
+            AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude),
+            AskBackToggleRules.state(enabled: false, cleanupOn: true, level: .summarize, provider: .codex),
+            AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .cleanup, provider: .claude),
+            AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .local),
         ]
         var same = true
         for st in states {
@@ -338,7 +346,7 @@ enum HUDProbe {
         hud.setArmedMode(glyph: nil)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setCleanup(enabled: true, level: 1)
-        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude))
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude))
         hud.screensProviderForTesting = { screens }
         let start = NSPoint(x: vf.minX + 300, y: vf.maxY - 300)
 
@@ -415,7 +423,7 @@ enum HUDProbe {
         hud.followTickForTesting()
         let heldBeforeOff = hud.askBackChipHoldingForTesting
         let frameBeforeOff = chipObject?.onScreenFrame
-        hud.setAskBackToggle(AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude))
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: false, cleanupOn: true, level: .tighten, provider: .claude))
         let frameAfterOff = chipObject?.onScreenFrame
         let pillAfterOff = hud.infoPillShownForTesting
         hud.followTickForTesting()
@@ -424,7 +432,7 @@ enum HUDProbe {
                 && !hud.askBackChipHoldingForTesting,
               "froze=\(frozeForOff) heldBefore=\(heldBeforeOff) frameBefore=\(String(describing: frameBeforeOff)) "
                 + "pill=\(pillAfterOff) frameAfter=\(String(describing: frameAfterOff)) holding=\(hud.askBackChipHoldingForTesting)")
-        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude))
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude))
         hud.hide()
 
         // Hide clears the latch even after an active freeze.

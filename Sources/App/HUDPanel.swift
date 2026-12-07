@@ -2,13 +2,14 @@ import Cocoa
 
 // BEGIN askback-toggle-rules
 /// VDASK-5: what the HUD's ? button shows and whether it takes a click. A pure function of the ask-back setting,
-/// the active level and the provider the level's route resolves to (nil: the route is off). Foundation only.
+/// cleanup on/off, the active level and the provider the level's route resolves to (nil: the route is off).
+/// Foundation only.
 struct AskBackToggleState: Equatable {
     /// False means greyed: the button ignores a click.
     let clickable: Bool
     /// Drawn in the active (bright) colour. Only when the setting is on and it applies to this level.
     let bright: Bool
-    /// Drawn dim with an outline: Cleanup never asks, so the setting does not apply to it.
+    /// Drawn dim with an outline: Raw and Cleanup never ask, so the setting does not apply to the next take.
     let outlined: Bool
     let tooltip: String
 }
@@ -18,12 +19,13 @@ enum AskBackToggleRules {
     static let onTooltip = "Ask-back on: questions before Tighten and Summarize"
     static let offTooltip = "Ask-back off"
 
-    static func state(enabled: Bool, level: AskBackLevel, provider: AskBackProvider?) -> AskBackToggleState {
+    static func state(enabled: Bool, cleanupOn: Bool, level: AskBackLevel,
+                      provider: AskBackProvider?) -> AskBackToggleState {
         guard let provider, provider != .local else {
             return AskBackToggleState(clickable: false, bright: false, outlined: false, tooltip: greyedTooltip)
         }
         let tip = enabled ? onTooltip : offTooltip
-        if level == .cleanup {
+        if !cleanupOn || level == .cleanup {
             return AskBackToggleState(clickable: true, bright: false, outlined: true, tooltip: tip)
         }
         return AskBackToggleState(clickable: true, bright: enabled, outlined: false, tooltip: tip)

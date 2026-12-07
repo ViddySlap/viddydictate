@@ -1601,6 +1601,9 @@ enum AskBackControllerSelfTest {
         do {
             let savedLevel = CleanupState.shared.cleanupLevel
             defer { CleanupState.shared.setLevel(savedLevel); Settings.askBackEnabled = true }
+            let wasCleanupOn = CleanupState.shared.cleanupEnabled
+            defer { if CleanupState.shared.cleanupEnabled != wasCleanupOn { CleanupState.shared.toggleCleanup() } }
+            if !wasCleanupOn { CleanupState.shared.toggleCleanup() }
             let rig = TraceRig(); defer { rig.close() }
             // The ? state through the real controller: the setting, the level and the route's provider.
             var matrixOK = true
@@ -1641,6 +1644,27 @@ enum AskBackControllerSelfTest {
             rig.ctl.refreshAskBackToggle()
             check("pill: a level change to Cleanup, once refreshed, pushes a clickable dim-outlined ?",
                   rig.hud.toggles.last?.clickable == true && rig.hud.toggles.last?.bright == false && rig.hud.toggles.last?.outlined == true)
+
+            // VDASKCHIP b3: cleanup off (Raw) leaves the stored level alone; the controller's state must not be bright.
+            // The toggle goes through the hotkey command, so these rows also pin that its path refreshes the ?.
+            Settings.askBackEnabled = true
+            rig.ctl.askSeams.resolve = { _ in .pinned(.claude("claude-trace-model")) }
+            for level in [CleanupLevel.tighten, .summarize] {
+                CleanupState.shared.setLevel(level)
+                rig.hotkey.onCommand?(.cleanupToggle)   // off
+                check("pill: cleanup off at \(level.label) pushes a clickable dim-outlined ? through the controller",
+                      !CleanupState.shared.cleanupEnabled && rig.hud.toggles.last?.bright == false
+                        && rig.hud.toggles.last?.clickable == true && rig.hud.toggles.last?.outlined == true)
+                rig.hotkey.onCommand?(.cleanupToggle)   // on again, level unchanged
+                check("pill: cleanup back on at \(level.label) pushes a bright ? through the controller",
+                      CleanupState.shared.cleanupEnabled && rig.hud.toggles.last?.bright == true)
+            }
+            rig.hotkey.onCommand?(.email)   // a one-shot mode takes cleanup's slot: that take never asks
+            check("pill: an armed one-shot mode pushes a ? that is not bright",
+                  TransformArmState.shared.armedOneShot != nil && rig.hud.toggles.last?.bright == false)
+            rig.hotkey.onCommand?(.email)   // disarm: cleanup returns
+            check("pill: disarming it brings the bright ? back",
+                  TransformArmState.shared.armedOneShot == nil && rig.hud.toggles.last?.bright == true)
 
             // A click flips the one setting the Settings checkbox writes, and it reads back.
             CleanupState.shared.setLevel(.tighten)
@@ -1719,6 +1743,9 @@ enum AskBackControllerSelfTest {
             let savedLevel3 = CleanupState.shared.cleanupLevel
             CleanupState.shared.setLevel(.summarize)
             defer { CleanupState.shared.setLevel(savedLevel3); Settings.askBackEnabled = true; Settings.isDictationActive = false }
+            let wasCleanupOn = CleanupState.shared.cleanupEnabled
+            defer { if CleanupState.shared.cleanupEnabled != wasCleanupOn { CleanupState.shared.toggleCleanup() } }
+            if !wasCleanupOn { CleanupState.shared.toggleCleanup() }   // so "not bright" after the click means the setting
             let rig = TraceRig(); defer { rig.close() }
             rig.pressDown()
             check("chip: the take is recording when the ? is clicked", rig.state == "recording" && rig.hotkey.takeActive)

@@ -741,19 +741,22 @@ final class DictationController {
 
     // MARK: VDASK-5 — the ? toggle on the HUD
 
-    /// The ? button's state now: the setting, the active level and the provider that level's route resolves to
-    /// (nil when the route is off). The same route resolution `deliver` uses, so the button and the review gate
-    /// agree on what "local" means.
+    /// The ? button's state now: the setting, cleanup on/off (`deliver`'s first guard; off in Raw and while a
+    /// one-shot mode is armed), the active level and the provider that level's route resolves to (nil when the
+    /// route is off). The same route resolution `deliver` uses, so the button and the review gate agree on what
+    /// "local" means.
     func askBackToggleState() -> AskBackToggleState {
         let cleanupLevel = CleanupState.shared.cleanupLevel
         let route = LLMRouteID.cleanupRoute(for: cleanupLevel)
         let resolution = askSeams.resolve?(route) ?? Settings.modelsPower.resolveRoute(
             route, fallback: .local(Settings.cleanupModel))
-        return AskBackToggleRules.state(enabled: Settings.askBackEnabled, level: AskBackLevel(cleanupLevel),
+        return AskBackToggleRules.state(enabled: Settings.askBackEnabled,
+                                        cleanupOn: CleanupState.shared.cleanupEnabled,
+                                        level: AskBackLevel(cleanupLevel),
                                         provider: resolution.bundle.map { AskBackProvider($0.provider) })
     }
 
-    /// Push the ? button's look to the HUD. Called when the level, the setting or a route changes.
+    /// Push the ? button's look to the HUD. Called when cleanup on/off, the level, the setting or a route changes.
     func refreshAskBackToggle() {
         hud.setAskBackToggle(askBackToggleState())
     }

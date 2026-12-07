@@ -27,7 +27,7 @@ enum AskBackPillSelfTest {
         for enabled in [true, false] {
             for level in AskBackLevel.allCases {
                 for p in providers {
-                    let s = AskBackToggleRules.state(enabled: enabled, level: level, provider: p)
+                    let s = AskBackToggleRules.state(enabled: enabled, cleanupOn: true, level: level, provider: p)
                     let cloud = (p == .claude || p == .codex)
                     if cloud != s.clickable { tableOK = false }
                     if !cloud && (s.bright || s.outlined || s.tooltip != "Ask-back needs Claude or Codex") { greyOK = false }
@@ -43,8 +43,8 @@ enum AskBackPillSelfTest {
         check("toggle: Tighten and Summarize are bright when on, dim when off", brightOK)
         check("toggle: the on and off tooltips are exact", tipOK)
 
-        let live = AskBackToggleRules.state(enabled: true, level: .tighten, provider: .claude)
-        let grey = AskBackToggleRules.state(enabled: true, level: .tighten, provider: .local)
+        let live = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude)
+        let grey = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .local)
         check("click: a clickable ? flips the setting both ways",
               AskBackToggleRules.settingAfterClick(enabled: true, state: live) == false
                 && AskBackToggleRules.settingAfterClick(enabled: false, state: live) == true)
@@ -95,11 +95,22 @@ enum AskBackPillSelfTest {
             AskBackChipRules.frame(for: shownAt, state: state, size: sz) != nil
         }
         check("chip: hidden with the pill shown when ask-back is off",
-              !shown(AskBackToggleRules.state(enabled: false, level: .tighten, provider: .claude)))
+              !shown(AskBackToggleRules.state(enabled: false, cleanupOn: true, level: .tighten, provider: .claude)))
         check("chip: hidden with the pill shown when the ? is greyed", !shown(grey))
         check("chip: hidden with the pill shown at Cleanup (outlined)",
-              !shown(AskBackToggleRules.state(enabled: true, level: .cleanup, provider: .claude)))
+              !shown(AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .cleanup, provider: .claude)))
         check("chip: shown when ask-back is on (bright) and the pill is shown", shown(live))
+        // VDASKCHIP b3: Right Option + / leaves the stored level at Tighten or Summarize while cleanup is off.
+        for level in [AskBackLevel.tighten, .summarize] {
+            let raw = AskBackToggleRules.state(enabled: true, cleanupOn: false, level: level, provider: .claude)
+            check("toggle: cleanup off at \(level) is not bright, stays clickable and outlined",
+                  !raw.bright && raw.clickable && raw.outlined)
+            check("chip: cleanup off at \(level) has no frame with the pill shown", !shown(raw))
+            let on = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: level, provider: .claude)
+            check("chip: cleanup on at \(level) is bright and has a frame", on.bright && shown(on))
+        }
+        check("toggle: a local route is greyed the same with cleanup off",
+              AskBackToggleRules.state(enabled: true, cleanupOn: false, level: .tighten, provider: .local) == grey)
         check("chip: no frame (hidden) when ask-back is on but the info pill is not shown",
               AskBackChipRules.frame(for: nil, state: live, size: sz) == nil)
         let rf = AskBackChipRules.frame(for: shownAt, state: live, size: sz)
