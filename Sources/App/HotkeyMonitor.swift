@@ -21,7 +21,9 @@ final class HotkeyMonitor {
 
     /// The live binding map. Swap it (then nothing else) to apply a rebind; reads are lock-free on the
     /// main thread where the tap callback dispatches.
-    var map = HotkeyMap.defaults()
+    var map = HotkeyMap.defaults() {
+        didSet { if map.wakeup != oldValue.wakeup { resyncWakeupAfterRebind() } }
+    }
 
     var onRightOptionDown: (() -> Void)?   // wakeup down
     var onRightOptionUp: (() -> Void)?     // wakeup up
@@ -124,6 +126,11 @@ final class HotkeyMonitor {
     /// Set true once a regular-key wakeup's keyDown latched, so autorepeat keyDowns are swallowed
     /// silently and only the first one fires `onRightOptionDown`.
     private var regularWakeupLatched = false
+    /// A wakeup press has been sent on and its release has not. A press seen only by a capture (or learned on a
+    /// rebind) sets `wakeupHeld` without sending anything, so its release must send nothing either.
+    private var wakeupDownSent = false
+    /// Keys pressed during a capture and not released yet: one of them may be the wakeup it is about to become.
+    private var capturedKeysDown: Set<Int64> = []
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var sawAnyEvent = false
@@ -200,11 +207,16 @@ final class HotkeyMonitor {
             return Unmanaged.passUnretained(event)
         }
 
+        if type == .keyUp, !SyntheticKeystroke.isOwn(event) {
+            capturedKeysDown.remove(event.getIntegerValueField(.keyboardEventKeycode))
+        }
+
         // Rebinding capture takes absolute priority so binding a key never starts a dictation.
         if captureActive {
             if SyntheticKeystroke.isOwn(event) {
                 return Unmanaged.passUnretained(event)
             }
+            trackWakeupDuringCapture(type: type, event: event)
             return handleCapture(type: type, event: event)
         }
 
@@ -223,7 +235,7 @@ final class HotkeyMonitor {
                 wakeupHeld = false
                 regularWakeupLatched = false
                 Log.write("wakeup (regular) UP")
-                fireWakeup(down: false)
+                if wakeupDownSent { fireWakeup(down: false) }
                 return nil   // consumed
             }
             return Unmanaged.passUnretained(event)
@@ -246,7 +258,7 @@ final class HotkeyMonitor {
             if held != wakeupHeld {
                 wakeupHeld = held
                 Log.write("wakeup (mod) \(held ? "DOWN" : "UP")")
-                fireWakeup(down: held)
+                if held || wakeupDownSent { fireWakeup(down: held) }
             }
         }
         // Modifier-as-chord: a newly-pressed modifier (other than the wakeup) while the wakeup is held.
@@ -286,7 +298,8 @@ final class HotkeyMonitor {
 
         let f = event.flags
         let autorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        if takeAskVoiceKey(keyCode: keyCode, down: true,
+        // The wakeup is never a card key: not `/` here, not Return or an arrow in `takeAskBackKey`.
+        if !isRegularWakeup(keyCode), takeAskVoiceKey(keyCode: keyCode, down: true,
                            modifiersClear: Self.askVoiceModifiersClear(command: f.contains(.maskCommand),
                                                                        control: f.contains(.maskControl),
                                                                        option: f.contains(.maskAlternate)),
@@ -350,10 +363,39 @@ final class HotkeyMonitor {
     /// The ask-back key step of the tap: true means the key is swallowed (and the action is sent to the flow on
     /// main); false means it passes on to the normal handling untouched. Internal for the trace test.
     func takeAskBackKey(keyCode: Int64, wakeupDown: Bool) -> Bool {
-        guard let action = AskBackKeyRouter.route(keyCode: keyCode, wakeupDown: wakeupDown,
+        guard !isRegularWakeup(keyCode),
+              let action = AskBackKeyRouter.route(keyCode: keyCode, wakeupDown: wakeupDown,
                                                   cardUp: askCardActive, reviewing: askReviewActive) else { return false }
         DispatchQueue.main.async { self.onAskBackKey?(action) }
         return true
+    }
+
+    private func isRegularWakeup(_ keyCode: Int64) -> Bool {
+        !map.wakeup.isModifier && keyCode == map.wakeup.code
+    }
+
+    /// A capture swallows events before the normal handlers, so the wakeup's held state follows them here. State
+    /// only: a capture never starts or ends a dictation or a card gesture.
+    private func trackWakeupDuringCapture(type: CGEventType, event: CGEvent) {
+        let w = map.wakeup
+        if type == .flagsChanged {
+            if w.isModifier { noteWakeupHeld((Int64(bitPattern: UInt64(event.flags.rawValue)) & w.code) != 0) }
+            return
+        }
+        let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+        if type == .keyDown { capturedKeysDown.insert(keyCode) }
+        if isRegularWakeup(keyCode) { noteWakeupHeld(type == .keyDown) }
+    }
+
+    /// The wakeup was rebound: what was held was the old key. Ask again about the new one.
+    private func resyncWakeupAfterRebind() {
+        let w = map.wakeup
+        noteWakeupHeld(w.isModifier ? (currentModifierBits & w.code) != 0 : capturedKeysDown.contains(w.code))
+    }
+
+    private func noteWakeupHeld(_ held: Bool) {
+        wakeupHeld = held
+        regularWakeupLatched = held && !map.wakeup.isModifier
     }
 
     /// Whether the CONFIGURED wakeup is down for a key event carrying `flags`: the one modifier of ViddyDictate's
@@ -441,6 +483,7 @@ final class HotkeyMonitor {
     /// thread, so a press that starts a card gesture is always released into the same gesture).
     /// Internal so the headless controller trace test can drive the routing without a CGEvent tap.
     func fireWakeup(down: Bool) {
+        wakeupDownSent = down
         let toCard = askCardActive
         DispatchQueue.main.async {
             if toCard { down ? self.onAskCardOptionDown?() : self.onAskCardOptionUp?() }

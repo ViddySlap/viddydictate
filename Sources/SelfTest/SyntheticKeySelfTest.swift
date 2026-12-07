@@ -247,7 +247,7 @@ enum SyntheticKeySelfTest {
             !untracked.swallowed && untracked.cancels == 0)
 
         // The same Esc on an ask card: the action the flow receives, which a voice answer in progress tells apart.
-        func cardEsc(_ modifier: UInt64) -> AskBackKeyAction? {
+        func cardEsc(_ modifier: UInt64) -> (action: AskBackKeyAction?, passed: Bool) {
             var got: AskBackKeyAction?
             let monitor = HotkeyMonitor()
             monitor.askCardActive = true
@@ -257,14 +257,15 @@ enum SyntheticKeySelfTest {
             _ = monitor.selfTestHandle(type: .flagsChanged, event: mod)
             let esc = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
             esc.flags = CGEventFlags(rawValue: modifier)
-            _ = monitor.selfTestHandle(type: .keyDown, event: esc)
+            let passed = monitor.selfTestHandle(type: .keyDown, event: esc) != nil
             drain()
-            return got
+            return (got, passed)
         }
-        reporter.record("synthetic keys: on an ask card the wakeup + Esc is wakeup+Esc", cardEsc(rightOption) == .wakeupEsc)
+        reporter.record("synthetic keys: on an ask card the wakeup + Esc is wakeup+Esc", cardEsc(rightOption).action == .wakeupEsc)
+        let foreignCardEsc = cardEsc(leftOption)
         reporter.record("synthetic keys: on an ask card left Option + Esc is not the card's and passes through",
-            cardEsc(leftOption) == nil)
-        reporter.record("synthetic keys: on an ask card plain Esc is still plain Esc", cardEsc(0) == .esc)
+            foreignCardEsc.action == nil && foreignCardEsc.passed)
+        reporter.record("synthetic keys: on an ask card plain Esc is still plain Esc", cardEsc(0).action == .esc)
         var reviewActions: [AskBackKeyAction] = []
         let monitorReview = HotkeyMonitor()
         monitorReview.askReviewActive = true
@@ -277,8 +278,169 @@ enum SyntheticKeySelfTest {
         reporter.record("synthetic keys: left Option + Esc during a review passes through and does not skip it",
             retLeftReview != nil && reviewActions.isEmpty)
 
+        heldStateRows(reporter)
+        cardKeyWakeupRows(reporter)
+
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
         return reporter.passed
+    }
+
+    @discardableResult
+    private static func send(_ monitor: HotkeyMonitor, _ type: CGEventType, code: CGKeyCode = 0,
+                             flags: UInt64 = 0) -> Bool {
+        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: type != .keyUp)!
+        e.flags = CGEventFlags(rawValue: flags)
+        let swallowed = monitor.selfTestHandle(type: type, event: e) == nil
+        drain()   // a capture's callback (the rebind) is delivered on main, as in the app
+        return swallowed
+    }
+
+    /// A monitor with a take active that logs wakeup presses, releases and take cancels.
+    private final class Rig {
+        let monitor = HotkeyMonitor()
+        var log: [String] = []
+        init(wakeup: KeySpec? = nil) {
+            if let wakeup = wakeup { monitor.map.wakeup = wakeup }
+            monitor.takeActive = true
+            monitor.onRightOptionDown = { [unowned self] in log.append("down") }
+            monitor.onRightOptionUp = { [unowned self] in log.append("up") }
+            monitor.onCancelTake = { [unowned self] in log.append("cancel") }
+        }
+        /// Esc with `flags`: (swallowed, cancels it caused).
+        func esc(_ flags: UInt64) -> (swallowed: Bool, cancels: Int) {
+            let before = log.filter { $0 == "cancel" }.count
+            let swallowed = send(monitor, .keyDown, code: 53, flags: flags)
+            return (swallowed, log.filter { $0 == "cancel" }.count - before)
+        }
+        func capture(into assign: Bool = false) {
+            monitor.beginCapture(onCapture: { [unowned self] in if assign { monitor.map.wakeup = $0 } },
+                                 onCancel: {})
+        }
+    }
+
+    /// The wakeup's held state: across a Settings key capture, with both Options down, and per modifier family.
+    private static func heldStateRows(_ reporter: SelfTestReporter) {
+        let right: UInt64 = 0x80040, left: UInt64 = 0x80020, both: UInt64 = 0x80060
+
+        let m1 = Rig()
+        send(m1.monitor, .flagsChanged, flags: right)
+        send(m1.monitor, .flagsChanged, flags: both)
+        m1.capture()
+        send(m1.monitor, .flagsChanged, flags: left)
+        send(m1.monitor, .keyDown, code: 53, flags: left)
+        send(m1.monitor, .keyUp, code: 53, flags: left)
+        let m1Esc = m1.esc(left)
+        reporter.record("capture-release: a wakeup released during a key capture is not held after it (left Option + Esc passes)",
+            !m1Esc.swallowed && m1Esc.cancels == 0)
+
+        let m4 = Rig()
+        m4.capture()
+        send(m4.monitor, .flagsChanged, flags: right)
+        let m4Esc = m4.esc(right)
+        reporter.record("capture-hold: a wakeup pressed during a key capture and still held + Esc cancels",
+            m4Esc.swallowed && m4Esc.cancels == 1)
+        send(m4.monitor, .flagsChanged, flags: 0)
+        reporter.record("capture-quiet: a wakeup press taken by a capture sends no press and no release",
+            m4.log == ["cancel"])
+        send(m4.monitor, .flagsChanged, flags: right)
+        send(m4.monitor, .flagsChanged, flags: 0)
+        reporter.record("capture-quiet: the next wakeup press and release are sent as usual",
+            m4.log == ["cancel", "down", "up"])
+
+        let backslash = KeySpec.regular(keyCode: 42, label: "\\")
+        let regularReleased = Rig(wakeup: backslash)
+        send(regularReleased.monitor, .keyDown, code: 42)
+        regularReleased.capture()
+        send(regularReleased.monitor, .keyUp, code: 42)
+        send(regularReleased.monitor, .keyDown, code: 53)
+        let releasedEsc = regularReleased.esc(0)
+        reporter.record("capture-release: a regular-key wakeup released during a capture is not held after it",
+            !releasedEsc.swallowed && releasedEsc.cancels == 0)
+
+        let rebound = Rig()
+        rebound.capture(into: true)
+        send(rebound.monitor, .keyDown, code: 40)
+        let reboundEsc = rebound.esc(0)
+        let repeatTaken = send(rebound.monitor, .keyDown, code: 40)
+        let upTaken = send(rebound.monitor, .keyUp, code: 40)
+        reporter.record("capture-rebind: a newly captured regular wakeup still held + Esc cancels",
+            reboundEsc.swallowed && reboundEsc.cancels == 1)
+        reporter.record("capture-rebind: the rest of that press never types and sends no press or release",
+            repeatTaken && upTaken && rebound.log == ["cancel"])
+        let afterUp = rebound.esc(0)
+        reporter.record("capture-rebind: after its release Esc passes through",
+            !afterUp.swallowed && afterUp.cancels == 0)
+
+        let newModifier = Rig()
+        newModifier.capture(into: true)
+        let rightCommandHeld = CGEventFlags.maskCommand.rawValue | 0x10
+        send(newModifier.monitor, .flagsChanged, flags: rightCommandHeld)
+        let newModifierEsc = newModifier.esc(rightCommandHeld)
+        send(newModifier.monitor, .flagsChanged, flags: 0)
+        reporter.record("capture-rebind: a newly captured modifier wakeup still held + Esc cancels, and its release is not sent",
+            newModifierEsc.swallowed && newModifierEsc.cancels == 1 && newModifier.log == ["cancel"])
+
+        let letGo = Rig()
+        letGo.capture(into: true)
+        send(letGo.monitor, .keyDown, code: 40)
+        send(letGo.monitor, .keyUp, code: 40)
+        let letGoEsc = letGo.esc(0)
+        reporter.record("capture-rebind: a newly captured regular wakeup already released is not held",
+            !letGoEsc.swallowed && letGoEsc.cancels == 0)
+
+        for (order, first) in [("right then left", right), ("left then right", left)] {
+            for (released, remaining, cancels) in [("left", right, true), ("right", left, false)] {
+                let rig = Rig()
+                send(rig.monitor, .flagsChanged, flags: first)
+                send(rig.monitor, .flagsChanged, flags: both)
+                let withBoth = rig.esc(both)
+                send(rig.monitor, .flagsChanged, flags: remaining)
+                let after = rig.esc(remaining)
+                reporter.record("both-options: \(order), release \(released): Esc cancels with both and \(cancels ? "still cancels" : "then passes")",
+                    withBoth.swallowed && withBoth.cancels == 1
+                        && after.swallowed == cancels && after.cancels == (cancels ? 1 : 0))
+            }
+        }
+
+        let option = CGEventFlags.maskAlternate.rawValue, command = CGEventFlags.maskCommand.rawValue
+        let control = CGEventFlags.maskControl.rawValue, shift = CGEventFlags.maskShift.rawValue
+        let fn = CGEventFlags.maskSecondaryFn.rawValue
+        let families: [(String, Int64, UInt64)] = [
+            ("right Option", 0x40, option), ("left Option", 0x20, option),
+            ("right Command", 0x10, command), ("left Command", 0x08, command),
+            ("right Control", 0x2000, control), ("left Control", 0x01, control),
+            ("right Shift", 0x04, shift), ("left Shift", 0x02, shift), ("fn", 0x800000, fn)]
+        for (name, mask, family) in families {
+            let rig = Rig(wakeup: .modifier(mask: mask, label: name))
+            let held = UInt64(mask) | family
+            send(rig.monitor, .flagsChanged, flags: held)
+            let present = rig.esc(held)
+            let absent = rig.esc(0)
+            let unrelated = rig.esc(family == command ? control : command)
+            reporter.record("family: \(name) wakeup + Esc cancels only while the event carries its flag",
+                present.swallowed && present.cancels == 1
+                    && !absent.swallowed && absent.cancels == 0
+                    && !unrelated.swallowed && unrelated.cancels == 0)
+        }
+    }
+
+    /// A rebound wakeup that is also an ask-card key acts as the wakeup on a card.
+    private static func cardKeyWakeupRows(_ reporter: SelfTestReporter) {
+        for (name, code) in [("Return", 36), ("keypad Enter", 76), ("Up", 126), ("Down", 125), ("slash", 44)] {
+            var got: [String] = []
+            let monitor = HotkeyMonitor()
+            monitor.map.wakeup = .regular(keyCode: Int64(code), label: name)
+            monitor.askCardActive = true
+            monitor.onAskCardOptionDown = { got.append("down") }
+            monitor.onAskCardOptionUp = { got.append("up") }
+            monitor.onAskBackKey = { got.append($0 == .wakeupEsc ? "wakeupEsc" : "card key") }
+            monitor.onAskVoiceKey = { _ in got.append("voice") }
+            let pressed = send(monitor, .keyDown, code: CGKeyCode(code))
+            let escaped = send(monitor, .keyDown, code: 53)
+            let lifted = send(monitor, .keyUp, code: CGKeyCode(code))
+            reporter.record("card-wakeup: \(name) as the wakeup is a card press, wakeup+Esc and release, never its card key",
+                pressed && escaped && lifted && got == ["down", "wakeupEsc", "up"])
+        }
     }
 
     private static func monitorWithChords(_ chords: [(String, Int64)]) -> HotkeyMonitor {

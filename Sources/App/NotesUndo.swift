@@ -1,7 +1,7 @@
 import Foundation
 
 /// Pure decision + modelling logic for the BT5 take controls (notes-bullseye BT5):
-///   - Option+Esc CANCELS the in-progress dictation take (abort record/processing; nothing lands; the target
+///   - wakeup+Esc (the configured wakeup key; right Option by default) CANCELS the in-progress dictation take (abort record/processing; nothing lands; the target
 ///     selection + any BT4 replace highlight left untouched/cleared);
 ///   - Option+Z NOTES cross-focus undo: revert the last ViddyDictate-delivered edit IN A NOTE even when focus
 ///     has moved away. A note is a controlled surface, so the bridge can reach back in by note id and undo it,
