@@ -21,19 +21,30 @@ enum AskBackPillSelfTest {
         check("pill: the slider's three labels are the compact words (one source)",
               StrengthSlider.threeStopLabels == CompactPillWord.words)
 
-        // The ? state for each combination of setting, level and provider.
+        // The ? state and the chip frame for each combination of setting, cleanup on/off, level and provider.
         let providers: [AskBackProvider?] = [.claude, .codex, .local, nil]
         var tableOK = true, greyOK = true, cleanupOK = true, brightOK = true, tipOK = true
+        var rawOK = true, frameOK = true
+        let matrixPlacement = AskBackChipPlacement(capsule: CGRect(x: 600, y: 300, width: 150, height: 34),
+                                                   visible: CGRect(x: 0, y: 0, width: 1440, height: 900), onRight: true)
+        let matrixSize = CGSize(width: 40, height: 28)
+        let matrixFrame = CGRect(x: 750 + AskBackChipRules.gap, y: 303, width: 40, height: 28)
         for enabled in [true, false] {
-            for level in AskBackLevel.allCases {
-                for p in providers {
-                    let s = AskBackToggleRules.state(enabled: enabled, cleanupOn: true, level: level, provider: p)
-                    let cloud = (p == .claude || p == .codex)
-                    if cloud != s.clickable { tableOK = false }
-                    if !cloud && (s.bright || s.outlined || s.tooltip != "Ask-back needs Claude or Codex") { greyOK = false }
-                    if cloud && level == .cleanup && !(s.clickable && !s.bright && s.outlined) { cleanupOK = false }
-                    if cloud && level != .cleanup && (s.bright != enabled || s.outlined) { brightOK = false }
-                    if cloud && s.tooltip != (enabled ? "Ask-back on: questions before Tighten and Summarize" : "Ask-back off") { tipOK = false }
+            for cleanupOn in [true, false] {
+                for level in AskBackLevel.allCases {
+                    for p in providers {
+                        let s = AskBackToggleRules.state(enabled: enabled, cleanupOn: cleanupOn, level: level, provider: p)
+                        let cloud = (p == .claude || p == .codex)
+                        if cloud != s.clickable { tableOK = false }
+                        if !cloud && (s.bright || s.outlined || s.tooltip != "Ask-back needs Claude or Codex") { greyOK = false }
+                        if cloud && cleanupOn && level == .cleanup && !(s.clickable && !s.bright && s.outlined) { cleanupOK = false }
+                        if cloud && cleanupOn && level != .cleanup && (s.bright != enabled || s.outlined) { brightOK = false }
+                        if cloud && !cleanupOn && !(s.clickable && !s.bright && s.outlined) { rawOK = false }
+                        if cloud && s.tooltip != (enabled ? "Ask-back on: questions before Tighten and Summarize" : "Ask-back off") { tipOK = false }
+                        let wantsChip = cloud && enabled && cleanupOn && level != .cleanup
+                        let f = AskBackChipRules.frame(for: matrixPlacement, state: s, size: matrixSize)
+                        if f != (wantsChip ? matrixFrame : nil) { frameOK = false }
+                    }
                 }
             }
         }
@@ -42,6 +53,8 @@ enum AskBackPillSelfTest {
         check("toggle: Cleanup on Claude or Codex stays clickable but dim-outlined", cleanupOK)
         check("toggle: Tighten and Summarize are bright when on, dim when off", brightOK)
         check("toggle: the on and off tooltips are exact", tipOK)
+        check("toggle: cleanup off on Claude or Codex stays clickable but dim-outlined at every level", rawOK)
+        check("chip: a frame exactly when ask-back is on, cleanup is on, at Tighten or Summarize, on Claude or Codex", frameOK)
 
         let live = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .claude)
         let grey = AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .tighten, provider: .local)

@@ -382,6 +382,7 @@ final class DictationController {
            !persistentArmRemainsEnabled(arm) {
             _ = TransformArmState.shared.disarmPersistentOneShot(id: arm.id)
             Log.write("\(arm.id) persistent arm cleared because toggleability is off or ineligible")
+            refreshAskBackToggle()
         }
         hud.setArmedMode(glyph: TransformArmState.shared.armedOneShot?.glyph)
         hotkey.customChords = CustomModeStore.shared.chordSnapshot()
@@ -820,6 +821,7 @@ final class DictationController {
         if let arm = TransformArmState.shared.cancelPerTakeArm() {
             Log.write("\(arm.id) per-take arm cleared by immediate command")
             hud.setArmedMode(glyph: nil)
+            refreshAskBackToggle()
         }
         // The gesture continues: OneShotRegistry.run() calls this, then captureSelection() reads the
         // take-START note snapshot back through authoritativeNoteTargetForGesture().
@@ -844,6 +846,7 @@ final class DictationController {
         if let arm = TransformArmState.shared.cancelPerTakeArm() {
             Log.write("\(arm.id) per-take arm cleared by cancel")
             hud.setArmedMode(glyph: nil)
+            refreshAskBackToggle()
         }
         takeGeneration += 1          // invalidate any in-flight transcribe / cleanup completion (nothing lands)
         teardownTake(.full)

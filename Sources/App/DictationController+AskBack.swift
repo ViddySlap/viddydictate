@@ -345,6 +345,7 @@ extension DictationController {
         if let arm = TransformArmState.shared.cancelPerTakeArm() {
             Log.write("\(arm.id) per-take arm cleared by cancel")
             hud.setArmedMode(glyph: nil)
+            refreshAskBackToggle()
         }
         teardownTake(.full)
         setActive(true)            // the old take is in flight again: Option+Esc must still be able to cancel it

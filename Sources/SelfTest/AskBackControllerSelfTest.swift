@@ -19,6 +19,8 @@ private final class TraceHUD: HUDPresenting {
     var onSetLevel: ((Int) -> Void)?
     var onToggleAskBack: (() -> Void)?
     var toggles: [AskBackToggleState] = []
+    /// Per push in `toggles`: was the one-shot slot already empty when it arrived?
+    var toggleSlotEmpty: [Bool] = []
     var log: [String] = []
 
     func show() { log.append("show") }
@@ -35,7 +37,10 @@ private final class TraceHUD: HUDPresenting {
     func update(state: String, target: String?, text: String, locked: Bool) { log.append("update:\(state)") }
     func toast(_ message: String, duration: TimeInterval, forceFull: Bool, action: (() -> Void)?) { log.append("toast:\(message)") }
     func answer(_ text: String) {}
-    func setAskBackToggle(_ state: AskBackToggleState) { toggles.append(state) }
+    func setAskBackToggle(_ state: AskBackToggleState) {
+        toggles.append(state)
+        toggleSlotEmpty.append(TransformArmState.shared.armedOneShot == nil)
+    }
 }
 
 private final class TraceHook: TailCheckDictationHook {
@@ -1659,11 +1664,22 @@ enum AskBackControllerSelfTest {
                 check("pill: cleanup back on at \(level.label) pushes a bright ? through the controller",
                       CleanupState.shared.cleanupEnabled && rig.hud.toggles.last?.bright == true)
             }
+            let savedPersistentIDs = Settings.persistentToggleModeIDs
+            defer { Settings.persistentToggleModeIDs = savedPersistentIDs }
+            Settings.setPersistentToggle(false, for: OneShotMode.email.id)   // per-take, whatever is installed
             rig.hotkey.onCommand?(.email)   // a one-shot mode takes cleanup's slot: that take never asks
             check("pill: an armed one-shot mode pushes a ? that is not bright",
                   TransformArmState.shared.armedOneShot != nil && rig.hud.toggles.last?.bright == false)
             rig.hotkey.onCommand?(.email)   // disarm: cleanup returns
             check("pill: disarming it brings the bright ? back",
+                  TransformArmState.shared.armedOneShot == nil && rig.hud.toggles.last?.bright == true)
+
+            Settings.setPersistentToggle(true, for: OneShotMode.email.id)
+            rig.hotkey.onCommand?(.email)
+            check("pill: an armed persistent mode pushes a ? that is not bright",
+                  TransformArmState.shared.armedOneShot?.lifetime == .persistent && rig.hud.toggles.last?.bright == false)
+            rig.hotkey.onCommand?(.email)
+            check("pill: disarming the persistent mode brings the bright ? back",
                   TransformArmState.shared.armedOneShot == nil && rig.hud.toggles.last?.bright == true)
 
             // A click flips the one setting the Settings checkbox writes, and it reads back.
@@ -1689,6 +1705,58 @@ enum AskBackControllerSelfTest {
             rig.ctl.toggleAskBackFromHUD()
             check("pill: a greyed ? ignores a click while the setting is on", Settings.askBackEnabled == true)
             check("pill: a click on an idle controller starts, ends or cancels nothing", rig.state == "idle" && rig.reviews.isEmpty && rig.writes.isEmpty)
+        }
+        do {
+            // VDASKFIX: releasing an armed take, both lifetimes, and Esc on an armed take. The rig has no Settings
+            // observers, so every push seen here comes from the controller's own refresh calls.
+            Settings.askBackEnabled = true
+            let savedLevel = CleanupState.shared.cleanupLevel
+            let savedPersistentIDs = Settings.persistentToggleModeIDs
+            let wasCleanupOn = CleanupState.shared.cleanupEnabled
+            CleanupState.shared.setLevel(.tighten)
+            defer {
+                CleanupState.shared.setLevel(savedLevel)
+                Settings.persistentToggleModeIDs = savedPersistentIDs
+                if CleanupState.shared.cleanupEnabled != wasCleanupOn { CleanupState.shared.toggleCleanup() }
+                Settings.isDictationActive = false
+            }
+            if !CleanupState.shared.cleanupEnabled { CleanupState.shared.toggleCleanup() }
+            for persistent in [false, true] {
+                Settings.setPersistentToggle(persistent, for: OneShotMode.email.id)
+                let rig = TraceRig(); defer { rig.close() }
+                // A silent take falls back to the selection; none here, so nothing touches the real pasteboard.
+                rig.ctl.traceSetSelectionCapture { nil }
+                rig.pressDown()
+                rig.hotkey.onCommand?(.email)
+                let armed = TransformArmState.shared.armedOneShot?.lifetime == (persistent ? OneShotArmLifetime.persistent : .perTake)
+                    && rig.state == "recording" && rig.hud.toggles.last?.bright == false
+                let before = rig.hud.toggles.count
+                rig.release()
+                let released = armed && rig.state == "idle" && rig.reviews.isEmpty && rig.writes.isEmpty
+                if persistent {
+                    check("pill: releasing a take with a persistent arm reviews nothing and the ? stays dim, still armed",
+                          released && TransformArmState.shared.armedOneShot?.lifetime == .persistent
+                            && rig.hud.toggles.dropFirst(before).allSatisfy { !$0.bright }
+                            && rig.hud.toggles.last?.bright == false && !rig.ctl.askBackToggleState().bright)
+                    rig.hotkey.onCommand?(.email)   // disarm: cleanup returns for the rows after this
+                } else {
+                    check("pill: releasing a take with a per-take arm reviews nothing and pushes a bright ? for the restored cleanup",
+                          released && TransformArmState.shared.armedOneShot == nil && CleanupState.shared.cleanupEnabled
+                            && rig.hud.toggles.count > before && rig.hud.toggles.last?.bright == true)
+                }
+            }
+
+            Settings.setPersistentToggle(false, for: OneShotMode.email.id)
+            let rig = TraceRig(); defer { rig.close() }
+            rig.pressDown()
+            rig.hotkey.onCommand?(.email)
+            let armed = TransformArmState.shared.armedOneShot?.lifetime == .perTake && rig.state == "recording"
+            let before = rig.hud.toggles.count
+            let swallowed = rig.key(TKey.esc, option: true)
+            check("pill: Option+Esc on an armed take pushes a fresh ? state after the arm is cleared",
+                  armed && swallowed && rig.state == "idle" && TransformArmState.shared.armedOneShot == nil
+                    && rig.hud.toggles.count > before && rig.hud.toggleSlotEmpty.last == true
+                    && rig.hud.toggles.last == rig.ctl.askBackToggleState() && rig.hud.toggles.last?.bright == false)
         }
         do {
             // A click during reviewing, asking and writing changes the setting for the NEXT take only.

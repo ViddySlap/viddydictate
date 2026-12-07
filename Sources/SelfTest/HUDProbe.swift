@@ -214,9 +214,11 @@ enum HUDProbe {
         check("chip-hidden-when-pill-hidden (Raw, nothing locked)",
               !hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect false, false")
+        // Rows named "forced-bright-placement" push a bright state while the HUD shows cleanup off. The controller
+        // never produces that pair; they check where and when the HUD draws a bright chip, nothing more.
         // Locking with ask-back already on: the placement alone shows the chip, with no state push after it.
         hud.update(state: "Locked — speaking", target: "probe", text: "", locked: true)
-        check("chip-shown-when-lock-only (S5)", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
+        check("chip-forced-bright-placement-when-lock-only (S5)", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, true")
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setAskBackToggle(off)
@@ -224,15 +226,24 @@ enum HUDProbe {
         check("chip-hidden-when-ask-back-not-on", hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
         // VDASKCHIP b3: Raw with the stored level still at Summarize; the pill shows (locked), the chip must not.
-        hud.setCleanup(enabled: false, level: 2)
-        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: false, level: .summarize,
+        // The chip starts visibly bright beside a locked Summarize pill, so only the Raw push can hide it.
+        hud.setCleanup(enabled: true, level: 2)
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: true, level: .summarize,
                                                       provider: .claude))
+        let brightBeforeRaw = hud.infoPillShownForTesting && hud.askBackChipPanelVisibleForTesting
+        let pillBeforeRaw = hud.infoPillFrameForTesting
+        let raw = AskBackToggleRules.state(enabled: true, cleanupOn: false, level: .summarize, provider: .claude)
+        hud.setAskBackToggle(raw)
+        let fullBox = hud.askBackButtonStateForTesting
         check("chip-hidden-when-cleanup-off-at-summarize",
-              hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
-              "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting) expect true, false")
+              brightBeforeRaw && hud.infoPillShownForTesting && frameEq(hud.infoPillFrameForTesting, pillBeforeRaw)
+                && !hud.askBackChipPanelVisibleForTesting
+                && fullBox == raw && fullBox.clickable && fullBox.outlined && !fullBox.bright,
+              "brightBefore=\(brightBeforeRaw) pill=\(hud.infoPillShownForTesting) \(hud.infoPillFrameForTesting) (was \(pillBeforeRaw)) "
+                + "panel=\(hud.askBackChipPanelVisibleForTesting) fullBox=\(fullBox) expect true, same pill, hidden, clickable outlined")
         hud.setCleanup(enabled: false, level: 0)
         hud.setAskBackToggle(on)
-        check("chip-shown-when-locked", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
+        check("chip-forced-bright-placement-when-locked", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
         let chipHit = hud.askBackChipFrameForTesting
         let chipPanel = hud.askBackChipPanelFrameForTesting
@@ -290,8 +301,16 @@ enum HUDProbe {
         hud.setBullseyeArmed(false)
         hud.update(state: "Listening…", target: "probe", text: "", locked: false)
         hud.setArmedMode(glyph: "A")
-        check("chip-shown-when-a-one-shot-is-armed", hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
+        check("chip-forced-bright-placement-beside-an-armed-pill",
+              hud.infoPillShownForTesting && hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
+        // What the controller really pushes while a mode is armed: cleanup is off, so no chip.
+        hud.setAskBackToggle(AskBackToggleRules.state(enabled: true, cleanupOn: false, level: .tighten,
+                                                      provider: .claude))
+        check("chip-hidden-beside-an-armed-pill-with-the-real-state",
+              hud.infoPillShownForTesting && !hud.askBackChipPanelVisibleForTesting,
+              "pill=\(hud.infoPillShownForTesting) panel=\(hud.askBackChipPanelVisibleForTesting) expect true, false")
+        hud.setAskBackToggle(on)
         hud.setArmedMode(glyph: nil)
         check("chip-hidden-again-with-the-pill", !hud.infoPillShownForTesting && !hud.askBackChipShownForTesting,
               "pill=\(hud.infoPillShownForTesting) chip=\(hud.askBackChipShownForTesting)")
