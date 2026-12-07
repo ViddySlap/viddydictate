@@ -75,9 +75,9 @@ enum FeatureTour {
             id: "welcome",
             title: "Welcome to ViddyDictate",
             body: [
-                "Hold {wakeup}, talk, and let go. Your words land wherever the cursor is.",
+                "Hold {wakeup}, talk, and let go. With the starting settings, your words land in the text field you're in.",
                 "While you talk, a small waveform pill follows your pointer. Marks beside it show hands-free, cleanup and bullseye. Its size is on the Appearance tab.",
-                "Everything runs on this Mac unless you choose a cloud provider.",
+                "Speech becomes text on this Mac, and saved audio stays here (Audio tab). Cloud providers and web answers send what they need online.",
                 "This tour takes a few minutes. It's in the menu bar under Feature Tour\u{2026} whenever you want it again.",
             ],
             commands: [.wakeup]),
@@ -96,9 +96,9 @@ enum FeatureTour {
             id: "dictation",
             title: "Dictation controls",
             body: [
-                "While you hold {wakeup}: tap {lock} to latch hands-free, hold Option and tap Esc to cancel, or tap {undo} to get your raw words back after a cleanup.",
-                "To finish a hands-free take, hold {wakeup}, tap {lock} again and let go.",
-                "Hold {wakeup} and tap {recentDictations} for your last three takes, or {history} for the History tab. Recent audio stays on this Mac (Audio tab).",
+                "Hold {wakeup} and tap {lock} to latch hands-free; do it again and let go to finish. Hold {wakeup} and tap Esc to cancel.",
+                "Right after a cleanup, cursor unmoved, hold {wakeup} and tap {undo} for your raw words, pasted or copied. In a sticky note, it puts the note back as it was.",
+                "Hold {wakeup} and tap {recentDictations} for your last three takes, or {history} for the History tab.",
             ],
             nonObvious: "The Dictionary teaches Whisper how to spell your names and terms. Hold {wakeup} and tap {dictionary} to add a word or phrase. The full list is on the Dictionary tab in Settings.",
             commands: [.wakeup, .command(.lock), .command(.undo), .command(.dictionary), .command(.history), .command(.recentDictations)],
@@ -108,19 +108,19 @@ enum FeatureTour {
             id: "bullseye",
             title: "Bullseye",
             body: [
-                "While you dictate into an app, a blinking target shows where your words will land.",
-                "Bullseye off, the starting setting: they land wherever your cursor is when the text is ready.",
-                "Bullseye on: they land in the field where you started, even if you click somewhere else meanwhile.",
+                "While you dictate into another app, a blinking target usually marks where your words are headed.",
+                "Bullseye off, the starting setting: they land in the text field you're in when they're ready, or are copied for you to paste.",
+                "Bullseye on: they aim for the field you started in. If it has changed, they may land in a similar field in that app, or be copied.",
                 "Hold {wakeup} and tap {bullseyeToggle} to switch. It counts from your next dictation and stays set after a restart.",
             ],
-            nonObvious: "A small target in the pill means bullseye is on. If the starting field can't be reached, your words are copied instead. Email and your own replace-in-place modes go back to the starting field either way.",
+            nonObvious: "A small target in the pill means bullseye is on. Email and your own replace-in-place modes aim for the starting field either way, but a sticky note you've switched to takes the text instead.",
             commands: [.wakeup, .command(.bullseyeToggle)],
             settingsLink: .hotkeys),
         FeatureTourPage(
             id: "cleanup",
             title: "Cleanup",
             body: [
-                "Hold {wakeup} and tap {cleanupToggle} to turn cleanup on or off. It stays on until you tap it again or restart ViddyDictate.",
+                "Hold {wakeup} and tap {cleanupToggle} to turn cleanup on or off. It normally stays on for later dictations; a restart turns it off.",
                 "While it's on, hold {wakeup} and tap {levelUp} or {levelDown} to step between Cleanup, Tighten and Summarize.",
                 "The pill shows your level. A take under 25 words only gets Cleanup.",
             ],
@@ -132,9 +132,9 @@ enum FeatureTour {
             title: "Ask-back",
             body: [
                 "Before Tighten or Summarize rewrites a longer take, ViddyDictate may ask a short question about anything unclear.",
-                "Tap {wakeup} once for the first choice, twice for the second. Or use the arrows and Return, click one, or hold the / key and say your answer.",
-                "Press Esc to let the writer decide. Hold {wakeup} to start a new dictation; the waiting dictation finishes and pastes afterwards.",
-                "It also asks about selected text when you use {cleanupSelection}. Choose Careful or Fast on the Hotkeys tab.",
+                "Use the up and down arrows and Return, click a choice, or hold the / key and say your answer. If your wakeup is a modifier key, tap it once for choice one, twice for two.",
+                "Esc drops a voice answer in progress; otherwise it lets the writer decide. A dictation left waiting when you start a new one is kept in History and usually pastes later.",
+                "It also asks about selected text when you hold {wakeup} and tap {cleanupSelection}. Choose Careful or Fast on the Hotkeys tab.",
             ],
             nonObvious: "It needs Claude or Codex and at least 50 words. A question-mark button beside the pill means it's on for this level. Click it to turn it off; turn it back on with the checkbox on the Hotkeys tab.",
             commands: [.wakeup, .command(.cleanupSelection)],
@@ -145,8 +145,8 @@ enum FeatureTour {
             body: [
                 "Cleanup, email, web answers and Sticky Skills need a text provider: Claude, Codex, or Local "
                     + "(a model on this Mac).",
-                "Each hotkey picks its own provider on the Hotkeys tab, and each starts on a Staff pick you're "
-                    + "free to change.",
+                "Pick providers for cleanup, email and web answers on the Hotkeys tab; Sticky Skills have their "
+                    + "own tab. Cleanup, email and web answers start on a Staff pick you can change.",
             ],
             nonObvious: "Plain dictation works with no provider at all.",
             settingsLink: .setup),
@@ -156,13 +156,13 @@ enum FeatureTour {
             body: [
                 "LM Studio is the simple choice. Ollama is the advanced one. Use either, or both.",
                 "Every built-in model is a Staff pick you're free to change.",
-                "ViddyDictate keeps local models inside a memory budget and unloads them when they sit idle. "
-                    + "If you see \u{201C}Not enough space in RAM\u{201D}, raise the budget or pick a smaller "
-                    + "model on the Setup tab.",
-                "Tip: on a Mac with 32 GB or more, Ollama runs faster with its MLX option. ViddyDictate never "
+                "Models ViddyDictate loads pass a memory budget check and unload when idle. "
+                    + "For \u{201C}Not enough space in RAM\u{201D}, raise the budget on the Setup tab or pick a "
+                    + "smaller model, usually on Hotkeys.",
+                "Tip: on a Mac with 32 GB or more, Ollama can run faster with its MLX option. ViddyDictate never "
                     + "turns it on for you.",
             ],
-            nonObvious: "The first time Ollama starts, macOS asks for Touch ID or your password so it can install "
+            nonObvious: "The first time the Ollama app starts, macOS asks for Touch ID or your password so it can install "
                 + "its command-line tool. Approve it once.",
             settingsLink: .setup,
             liveStatus: .localApps),
@@ -170,18 +170,18 @@ enum FeatureTour {
             id: "selection",
             title: "Selection tools",
             body: [
-                "Select text anywhere, hold {wakeup} and tap {cleanupSelection}. Pick Cleanup, Tighten or Summarize with the arrows, then press Return. The text is replaced.",
-                "For email, hold {wakeup}, tap {email}, talk and let go. To write one from selected text, do the same without talking.",
+                "Select text, hold {wakeup} and tap {cleanupSelection}. Pick Cleanup, Tighten or Summarize with the arrows, press Return. Keep it selected; the result normally replaces it.",
+                "For email, hold {wakeup}, tap {email}, say at least three words and let go. Say fewer, or nothing, and it writes from your selected text instead.",
             ],
-            nonObvious: "With nothing selected, these use your clipboard instead of a selection. Tapping {email} again before you let go calls the email off.",
+            nonObvious: "When working from a selection, if no words can be copied from it, your clipboard is used instead. Tapping {email} again before you let go calls the email off.",
             commands: [.wakeup, .command(.cleanupSelection), .command(.email)],
             settingsLink: .hotkeys),
         FeatureTourPage(
             id: "web-answers",
             title: "Web answers",
             body: [
-                "Hold {wakeup}, tap {searchLocal}, ask your question and let go. ViddyDictate searches DuckDuckGo from this Mac and answers. It needs the optional web search helper.",
-                "Use {searchGemini} the same way to ask Gemini instead. It needs a Gemini key on the Setup tab.",
+                "Hold {wakeup}, tap {searchLocal}, ask a question of two words or more and let go. A model on this Mac can search the web before the answer. This key needs a local model app and the web search helper.",
+                "Use {searchGemini} the same way to search with Gemini instead. It needs a Gemini key on the Setup tab.",
             ],
             nonObvious: "Answers land in a sticky note. They're never pasted into your document.",
             commands: [.wakeup, .command(.searchLocal), .command(.searchGemini)],
@@ -193,18 +193,19 @@ enum FeatureTour {
                 "Hold {wakeup} and tap {notes} to open your sticky notes. Notes have tabs, and you can drag one "
                     + "out into its own window.",
             ],
-            nonObvious: "Files mode: use Open With on a .md file to edit it here. ViddyDictate backs it up first.",
+            nonObvious: "Files mode: use Open With on a .md file to open it here. Files it opens are backed up first. "
+                + "Some open read-only, and some are refused.",
             commands: [.wakeup, .command(.notes)],
             settingsLink: .notes),
         FeatureTourPage(
             id: "skills",
             title: "Sticky Skills and custom hotkeys",
             body: [
-                "Sticky Skills run on a whole note. The built-in one, Note to Handoff, also reads the images and video frames in it.",
+                "Sticky Skills run on a whole note. The built-in Note to Handoff can also look at images and video frames, within limits; on Local that needs a vision model.",
                 "Make your own mode with + Add new hotkey on the Hotkeys tab: its key, its prompt, and where the result lands.",
-                "Check Toggleable on email, or on your own spoken replace-in-place mode, to keep it on until you tap its key again.",
+                "Check Toggleable on email, or your own spoken replace-in-place mode, to keep it on until you tap its key again, switch modes or restart.",
             ],
-            nonObvious: "Any key can be rebound on the Hotkeys tab. This tour always shows your current keys.",
+            nonObvious: "Every key listed on the Hotkeys tab can be rebound there. This tour shows your own keys.",
             settingsLink: .hotkeys),
         FeatureTourPage(
             id: "staying-current",

@@ -21,7 +21,7 @@ import Foundation
 /// hand-built snapshots. The AppKit half is `--feature-tour-render`.
 ///
 /// Negative controls, each of which the gate must catch:
-/// (1) a page list missing one built-in command;
+/// (1) a page list missing one built-in command (notes, and separately bullseye);
 /// (2) a hard-coded default chord: a renderer that always draws lock as Space, and a page that types "Space";
 /// (3) the tour auto-showing for an upgraded user.
 enum FeatureTourFixtureSelfTest {
@@ -124,6 +124,8 @@ enum FeatureTourFixtureSelfTest {
         let longest = pages.flatMap(\.body).map(\.count).max() ?? 0
         r.record("pages stay short: at most four body lines, none over 200 characters",
                  pages.allSatisfy { $0.body.count <= 4 } && longest <= 200, "longest line \(longest)")
+        let newLinks = pages.filter { $0.id == "bullseye" || $0.id == "ask-back" }.map(\.settingsLink)
+        r.record("Bullseye and Ask-back link to the Hotkeys tab", newLinks == [.hotkeys, .hotkeys])
         r.record("the Settings button names its tab",
                  FeatureTour.settingsButtonTitle(.hotkeys) == "Open the Hotkeys tab")
     }
@@ -367,6 +369,18 @@ enum FeatureTourFixtureSelfTest {
                     },
                     nonObvious: page.nonObvious,
                     commands: page.commands.filter { FeatureTour.token(for: $0) != "notes" },
+                    settingsLink: page.settingsLink, liveStatus: page.liveStatus)
+            }
+            checkCoverage(pages, $0)
+        }
+        requireCaught(r, mutant: "13-page list that no longer teaches bullseye", by: coverageCheck) {
+            let pages = real.map { page -> FeatureTourPage in
+                guard page.id == "bullseye" else { return page }
+                return FeatureTourPage(
+                    id: page.id, title: page.title,
+                    body: page.body.map { $0.replacingOccurrences(of: "{bullseyeToggle}", with: "its key") },
+                    nonObvious: page.nonObvious,
+                    commands: page.commands.filter { FeatureTour.token(for: $0) != "bullseyeToggle" },
                     settingsLink: page.settingsLink, liveStatus: page.liveStatus)
             }
             checkCoverage(pages, $0)

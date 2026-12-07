@@ -164,7 +164,7 @@ enum SelfTestManifestFlag: String, CaseIterable {
     case featureTourSelftest = "--feature-tour-selftest"
     // Ollama lane S7 (G8): every tour page rendered offscreen from stubbed facts, non-blank, unclipped, with its
     // footer and its live rows, plus pages 1 and 8 at the largest UI size; since S7b under both the light and the
-    // dark system appearance, with every label and button title at 4.5:1, the title present, and all 11 dots
+    // dark system appearance, with every label and button title at 4.5:1, the title present, and all 13 dots
     // counted in the pixels. GUI tier.
     case featureTourRender = "--feature-tour-render"
     // Ollama lane S7b: the tour as a REAL on-screen window in the test app, every page held so a Mac worker can

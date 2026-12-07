@@ -415,7 +415,11 @@ enum FeatureTourRenderCases {
         defer { snapshot.restore() }
         Settings.hudUIScale = Settings.hudUIScaleRange.upperBound
         let tour = controller()
-        for index in [0, 7] {
+        let largest = [0, 7]
+        check("the largest-UI renders are the Welcome and Local models pages",
+              largest.map { tour.pages[$0].id } == ["welcome", "local-models"],
+              largest.map { tour.pages[$0].id }.joined(separator: ","))
+        for index in largest {
             let view = hosted(tour.makePageView(index))
             let label = name(tour.pages, index) + "-largest-ui"
             assertPage(view, index: index, of: tour.pages, map: .defaults(), label: label)
