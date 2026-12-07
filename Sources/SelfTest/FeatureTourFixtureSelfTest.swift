@@ -12,7 +12,7 @@ import Foundation
 ///   marked seen and never gets it by itself; the menu bar item opens it in every state, and sits under Settings...
 /// - **(d) Copy.** No page says "ratif" or "tested", and no page types a built-in chord (Space, P, right Option...)
 ///   instead of a placeholder.
-/// - **(e) Page 6** names LM Studio the simple choice and Ollama the advanced one, says Staff pick, and keeps the
+/// - **(e) Page 8** names LM Studio the simple choice and Ollama the advanced one, says Staff pick, and keeps the
 ///   one-time macOS prompt, the memory budget and idle unload, and the MLX tip that ViddyDictate never sets.
 /// - **The practice box (D9)** says "Relaunch ViddyDictate, then try here." when the grants are on but this launch's
 ///   tap is not.
@@ -50,7 +50,7 @@ enum FeatureTourFixtureSelfTest {
         checkMenuWiring(reporter)
         print("--- (d) copy ---")
         checkCopy(FeatureTour.pages, reporter)
-        print("--- (e) page 6, Local models ---")
+        print("--- (e) page 8, Local models ---")
         checkLocalModelsPage(FeatureTour.pages, reporter)
         print("--- the practice box (D9) ---")
         checkPractice(reporter)
@@ -87,18 +87,10 @@ enum FeatureTourFixtureSelfTest {
     // MARK: - (a)
 
     private static func checkCoverage(_ pages: [FeatureTourPage], _ r: SelfTestReporter) {
-        // VDLAND2: the tour no longer explains the landing switch (its sticky-notes paragraph was deleted with
-        // the note pin), so that one slot is exempt from D10 teaching. The exemption is pinned here, not
-        // folded into `FeatureTour.uncoveredSlots`, so any OTHER new untaught command still fails.
-        let untaughtSlots: [HotkeySlot] = [.command(.bullseyeToggle)]
-        let untaughtTokens = tokens(untaughtSlots)
-        let missing = tokens(FeatureTour.uncoveredSlots(in: pages)).filter { !untaughtTokens.contains($0) }
+        let missing = tokens(FeatureTour.uncoveredSlots(in: pages))
         r.record(coverageCheck, missing.isEmpty,
                  missing.isEmpty ? "\(FeatureTour.builtInSlots.count) slots"
                     : "missing: " + missing.joined(separator: ","))
-        r.record("only the landing switch is exempt from D10 teaching, and it is exactly one slot",
-                 untaughtTokens == ["bullseyeToggle"]
-                    && Set(FeatureTour.uncoveredSlots(in: pages).map(FeatureTour.token(for:))) == Set(untaughtTokens))
         r.record("the built-in slots are the wakeup plus every HotkeyCommand case",
                  tokens(FeatureTour.builtInSlots) == ["wakeup"] + HotkeyCommand.allCases.map(\.rawValue))
 
@@ -120,13 +112,13 @@ enum FeatureTourFixtureSelfTest {
 
     private static func checkPageShape(_ pages: [FeatureTourPage], _ r: SelfTestReporter) {
         let ids = pages.map(\.id)
-        r.record("the 11 pages of spec section 7, in its order",
-                 ids == ["welcome", "permissions", "dictation", "cleanup", "providers", "local-models", "selection",
-                         "web-answers", "sticky-notes", "skills", "staying-current"],
+        r.record("the 13 pages, in order",
+                 ids == ["welcome", "permissions", "dictation", "bullseye", "cleanup", "ask-back", "providers",
+                         "local-models", "selection", "web-answers", "sticky-notes", "skills", "staying-current"],
                  ids.joined(separator: ","))
         r.record("every page has a title and a body", pages.allSatisfy { !$0.title.isEmpty && !$0.body.isEmpty })
         let live = pages.compactMap { page in page.liveStatus.map { "\(page.id)=\($0.rawValue)" } }
-        r.record("permissions live on page 2, the practice box on page 3, the local apps on page 6",
+        r.record("permissions live on page 2, the practice box on page 3, the local apps on page 8",
                  live == ["permissions=permissions", "dictation=practice", "local-models=localApps"],
                  live.joined(separator: ","))
         let longest = pages.flatMap(\.body).map(\.count).max() ?? 0
@@ -311,10 +303,10 @@ enum FeatureTourFixtureSelfTest {
 
     private static func checkLocalModelsPage(_ pages: [FeatureTourPage], _ r: SelfTestReporter) {
         guard let page = pages.first(where: { $0.id == "local-models" }) else {
-            r.record("page 6 is the Local models page", false)
+            r.record("page 8 is the Local models page", false)
             return
         }
-        r.record("page 6 is the Local models page", pages.firstIndex(of: page) == 5)
+        r.record("page 8 is the Local models page", pages.firstIndex(of: page) == 7)
         let text = page.templates.joined(separator: " ")
         let sentences = text.components(separatedBy: ". ")
         let simple = sentences.firstIndex { $0.contains("LM Studio") && !$0.contains("Ollama")

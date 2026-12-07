@@ -15,22 +15,22 @@ import Cocoa
 ///
 /// PNGs written under `<outdir>`, each as `<name>-light.png` and `<name>-dark.png`, plus `<name>.png` (the dark
 /// pass, the name earlier runs used):
-///   - `tour-page-01-welcome` ... `tour-page-11-staying-current` - every page at the default UI size.
+///   - `tour-page-01-welcome` ... `tour-page-13-staying-current` - every page at the default UI size.
 ///     Stubbed facts: Microphone not granted, Accessibility and Input Monitoring granted, no hotkey tap in this
 ///     launch (so page 3's practice box reads "Relaunch ViddyDictate, then try here."), LM Studio running with
 ///     two models and Ollama installed but not running.
-///   - `tour-page-01-welcome-largest-ui`, `tour-page-06-local-models-largest-ui` - pages 1 and 6 with the
+///   - `tour-page-01-welcome-largest-ui`, `tour-page-08-local-models-largest-ui` - pages 1 and 8 with the
 ///     app's UI size settings (HUD and pill) at their largest. The tour has no size setting of its own, so these
 ///     must match the default layout point for point.
 ///   - `tour-page-03-dictation-ready` - the practice box live (tap installed), editable.
 ///   - `tour-page-03-dictation-grant-first` - Input Monitoring still off: grant first, then relaunch.
 ///   - `tour-page-03-dictation-rebound` - lock rebound to K: the body and the keys card both say K.
-///   - `tour-page-06-local-models-checking` - before the local apps measurement lands: CHECKING.
+///   - `tour-page-08-local-models-checking` - before the local apps measurement lands: CHECKING.
 ///
 /// What a screenshot cannot assert, and this gate does: every page carries ink; no text is clipped or truncated
 /// by its own frame (after the layout pass AppKit runs before a draw); every page has Back, Next (Done on the
 /// last), Skip tour and the dots, below its content; all pages share one height that fits the window without
-/// scrolling; and pages 2 and 6 show their live rows in the words of the surfaces they come from.
+/// scrolling; and pages 2 and 8 show their live rows in the words of the surfaces they come from.
 ///
 /// And that the text is VISIBLE, which page-wide ink never proved (the cards alone supply it):
 ///   - every label, by colour resolution (`SelfTestRenderCapture.textContrast`): its text colour and every fill
@@ -154,16 +154,16 @@ enum FeatureTourRenderCases {
 
         print("--- page 2: permissions, live ---")
         if let view = defaultViews[1] { assertPermissions(view) }
-        print("--- page 6: local apps, live ---")
-        if let view = defaultViews[5] { assertLocalApps(view) }
+        print("--- page 8: local apps, live ---")
+        if let view = defaultViews[7] { assertLocalApps(view) }
         print("--- page 3: the practice box (D9) ---")
         if let view = defaultViews[2] {
             assertPractice(view, note: FeatureTourPractice.relaunchNote, editable: false, label: "relaunch needed")
         }
         renderPracticeVariants(outDir: outDir)
-        print("--- page 6 before the measurement lands ---")
+        print("--- page 8 before the measurement lands ---")
         renderChecking(outDir: outDir)
-        print("--- pages 1 and 6 at the largest UI size ---")
+        print("--- pages 1 and 8 at the largest UI size ---")
         renderLargest(outDir: outDir, defaults: defaultViews)
         print("--- the stubs launched nothing ---")
         check("the only local measurements were the stub's", measurements >= 1, "\(measurements) stub call(s)")
@@ -345,7 +345,7 @@ enum FeatureTourRenderCases {
         let statuses = LocalAppRows.order.map {
             SelfTestRenderCapture.label(ID.localStatus($0), in: view)?.stringValue ?? "missing"
         }
-        check("page 6 shows LM Studio and Ollama in the Setup tab's own state words",
+        check("page 8 shows LM Studio and Ollama in the Setup tab's own state words",
               words == rows.map(\.stateWord) && words == ["RUNNING", "NOT RUNNING"], words.joined(separator: ","))
         check("and the Setup tab's own status lines", statuses == rows.map(\.status),
               statuses.joined(separator: " | "))
@@ -398,14 +398,14 @@ enum FeatureTourRenderCases {
 
     private static func renderChecking(outDir: String) {
         let checkingTour = controller(answers: false)
-        let view = hosted(checkingTour.makePageView(5))
+        let view = hosted(checkingTour.makePageView(7))
         let words = LocalAppRows.order.map {
             SelfTestRenderCapture.label(ID.localState($0), in: view)?.stringValue ?? "missing"
         }
         check("before the measurement lands both apps read CHECKING", words == ["CHECKING", "CHECKING"],
               words.joined(separator: ","))
         assertNotClipped(in: view, label: "local apps checking")
-        photograph(view, index: 5, pages: checkingTour.pages, name: "tour-page-06-local-models-checking",
+        photograph(view, index: 7, pages: checkingTour.pages, name: "tour-page-08-local-models-checking",
                    outDir: outDir)
     }
 
@@ -415,7 +415,7 @@ enum FeatureTourRenderCases {
         defer { snapshot.restore() }
         Settings.hudUIScale = Settings.hudUIScaleRange.upperBound
         let tour = controller()
-        for index in [0, 5] {
+        for index in [0, 7] {
             let view = hosted(tour.makePageView(index))
             let label = name(tour.pages, index) + "-largest-ui"
             assertPage(view, index: index, of: tour.pages, map: .defaults(), label: label)
@@ -598,7 +598,7 @@ enum FeatureTourRenderCases {
         let bareOpaque = barePixels.map(opaqueProblems) ?? []
         check("negative control: ... and the opacity check", !bareOpaque.isEmpty, bareOpaque.joined(separator: "; "))
 
-        // One dot where there should be eleven.
+        // One dot where there should be thirteen.
         let strip = FlippedSectionView(frame: NSRect(x: 0, y: 0, width: 620, height: 58))
         strip.appearance = FeatureTourWindowController.drawingAppearance
         let stripHost = NSWindow(contentRect: strip.frame, styleMask: [.borderless], backing: .buffered, defer: false)
