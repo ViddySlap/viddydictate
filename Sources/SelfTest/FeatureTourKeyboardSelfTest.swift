@@ -21,6 +21,8 @@ enum FeatureTourKeyboardSelfTest {
         checkDoubledCap(r)
         checkCapNamedWakeups(r)
         checkMaskCodeTwins(r)
+        checkTalkCaption(r)
+        checkLegendFit(r)
     }
 
     // MARK: - Helpers
@@ -552,5 +554,81 @@ enum FeatureTourKeyboardSelfTest {
         r.record("a Left Option wakeup with Undo on U holds Left Option and taps U",
                  keys(undo, hold: [.leftOption], tap: .u) && frame?.holdLit == [.leftOption] && frame?.tapLit == [.u],
                  describe(undo))
+    }
+
+    // MARK: - Where "talk…" is written
+
+    private static func checkTalkCaption(_ r: SelfTestReporter) {
+        let words = "HOLD \u{00B7} talk\u{2026}"
+        let bottomRow: [(String, HotkeyMap, KeyPlace)] = [
+            ("right Option", .defaults(), .rightOption), ("left Command", map(wakeup: leftCommand), .leftCommand),
+            ("fn", map(wakeup: .modifier(mask: 0x800000, label: "fn")), .fn),
+        ]
+        for unit in [K.unit, K.smallUnit] {
+            let rects = K.keyRects(unit: unit)
+            let bounds = CGRect(origin: .zero, size: K.size(unit: unit))
+            for (name, bound, place) in bottomRow {
+                guard let talk = item("wakeup", on: "welcome", bound), let held = rects[place] else {
+                    r.record("the talk caption rows have their item, \(name)", false)
+                    continue
+                }
+                let paint = K.paint(item: talk, phase: .tap)
+                let captions = K.captions(paint, unit: unit)
+                let caption = captions.first
+                let half = caption.map { K.textWidth($0.text, size: $0.size) / 2 } ?? 0
+                // Half the lettering's size stands for half its height.
+                let box = caption.map {
+                    CGRect(x: $0.centre.x - half, y: $0.centre.y - $0.size / 2, width: half * 2, height: $0.size)
+                } ?? .null
+                r.record("talking, the space bar is not lit, \(name) at \(Int(unit)) pt",
+                         !paint.holdLit.contains(.space) && !paint.tapLit.contains(.space)
+                            && K.legend(.space).isEmpty)
+                r.record("talk\u{2026} is written with the held key's HOLD and over no cap, "
+                            + "\(name) at \(Int(unit)) pt",
+                         captions.count == 1 && caption?.word == .hold && caption?.text == words
+                            && abs(box.midX - min(max(held.midX, half), bounds.width - half)) < 0.001
+                            && box.minY >= held.maxY && bounds.contains(box)
+                            && rects.values.allSatisfy { !$0.intersects(box) },
+                         captions.map { "\($0.text) at \($0.centre)" }.joined(separator: " | "))
+            }
+            // A held cap at either edge still shows the whole caption.
+            let outside = [KeyPlace.grave, .esc, .delete, .rightArrow].filter { place in
+                let paint = KeyboardPaint(arrows: [Arrow(word: .hold, place: place)], talk: true)
+                return !K.captions(paint, unit: unit).allSatisfy {
+                    let half = K.textWidth($0.text, size: $0.size) / 2
+                    return $0.centre.x - half >= -0.001 && $0.centre.x + half <= bounds.width + 0.001
+                }
+            }
+            r.record("the talk caption stays inside the drawing under an edge cap at \(Int(unit)) pt",
+                     outside.isEmpty, outside.map(\.rawValue).joined(separator: ","))
+        }
+        guard let history = item("history", on: "dictation"), let talk = item("wakeup", on: "welcome") else {
+            r.record("the caption word rows have their items", false)
+            return
+        }
+        let said = [K.Phase.hold, .tap, .letGo].map { phase in
+            K.captions(K.paint(item: history, phase: phase), unit: K.unit).map(\.text)
+        } + [K.Phase.idle, .hold, .letGo].map { phase in
+            K.captions(K.paint(item: talk, phase: phase), unit: K.unit).map(\.text)
+        }
+        r.record("every other frame writes its bare words",
+                 said == [["HOLD", "HOLD"], ["HOLD", "HOLD", "TAP"], ["UP", "UP"], [], ["HOLD"], ["UP"]], "\(said)")
+    }
+
+    // MARK: - Legends fit their caps
+
+    private static func checkLegendFit(_ r: SelfTestReporter) {
+        for unit in [K.unit, K.smallUnit] {
+            let rects = K.keyRects(unit: unit)
+            let wide = KeyPlace.allCases.compactMap { place -> String? in
+                let legend = K.legend(place)
+                guard !legend.isEmpty, let cap = rects[place] else { return nil }
+                let width = K.textWidth(legend, size: K.legendSize(place, unit: unit))
+                let room = cap.width - 2 * K.legendPadding
+                return width <= room ? nil : String(format: "%@ %.1f in %.1f", place.rawValue, Double(width), Double(room))
+            }
+            r.record("every cap legend fits inside its cap with padding at \(Int(unit)) pt", wide.isEmpty,
+                     wide.joined(separator: ", "))
+        }
     }
 }

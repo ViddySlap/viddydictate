@@ -30,7 +30,7 @@ struct KeyboardPaint: Equatable {
     var holdLit: [KeyPlace] = []
     var tapLit: [KeyPlace] = []
     var arrows: [Arrow] = []
-    /// "talk" on the space bar.
+    /// "talk…" beside the held key's HOLD.
     var talk = false
 }
 
@@ -96,7 +96,8 @@ enum FeatureTourKeyboard {
         case .period: return "."
         case .slash: return "/"
         case .leftControl, .rightControl: return "ctrl"
-        case .leftOption, .rightOption: return "option"
+        // The word is wider than its one-unit cap.
+        case .leftOption, .rightOption: return "\u{2325}"
         case .leftCommand, .rightCommand: return "cmd"
         case .space: return ""
         case .leftArrow: return "\u{2190}"
@@ -204,6 +205,40 @@ enum FeatureTourKeyboard {
         }
         return rects
     }
+
+    // MARK: - Text
+
+    /// Clear space a legend keeps from each side of its cap.
+    static let legendPadding: CGFloat = 1.5
+
+    static func legendSize(_ place: KeyPlace, unit: CGFloat) -> CGFloat {
+        let height = keyRects(unit: unit)[place]?.height ?? unit
+        return min(unit * (legend(place).count > 2 ? 8.5 : 10.5) / 34 * 1.15, height * 0.8)
+    }
+
+    /// One arrow's word as it is written under its cap.
+    struct Caption: Equatable {
+        let word: KeyboardPaint.Arrow.Word
+        let text: String
+        let centre: CGPoint
+        let size: CGFloat
+    }
+
+    /// The talking frame's "talk…" goes with HOLD, never on a key of its own. A caption too wide to centre under a
+    /// cap at the drawing's edge is moved in far enough to show whole.
+    static func captions(_ paint: KeyboardPaint, unit: CGFloat) -> [Caption] {
+        let rects = keyRects(unit: unit)
+        let width = size(unit: unit).width
+        return paint.arrows.compactMap { arrow in
+            guard let rect = rects[arrow.place] else { return nil }
+            let talks = paint.talk && arrow.word == .hold
+            let text = talks ? "\(arrow.word.rawValue) \u{00B7} talk\u{2026}" : arrow.word.rawValue
+            let size = unit * 0.35
+            let half = textWidth(text, size: size) / 2
+            let x = min(max(rect.midX, half), width - half)
+            return Caption(word: arrow.word, text: text, centre: CGPoint(x: x, y: rect.maxY + unit * 0.25), size: size)
+        }
+    }
 }
 
 // MARK: - The view
@@ -255,9 +290,8 @@ final class FeatureTourKeyboardView: NSView {
             guard let rect = rects[arrow.place] else { continue }
             drawArrow(arrow.word, at: rect)
         }
-        if paint.talk, let space = rects[.space] {
-            draw("talk\u{2026}", centredAt: NSPoint(x: space.midX, y: space.midY), size: unit * 0.42,
-                 color: Colour.litEdge)
+        for caption in FeatureTourKeyboard.captions(paint, unit: unit) {
+            draw(caption.text, centredAt: caption.centre, size: caption.size, color: colour(caption.word))
         }
     }
 
@@ -283,22 +317,23 @@ final class FeatureTourKeyboardView: NSView {
         path.lineWidth = 1
         path.stroke()
 
-        // The space bar has no legend, which leaves it free for "talk".
         let legend = FeatureTourKeyboard.legend(place)
         guard !legend.isEmpty else { return }
-        let size = min(unit * (legend.count > 2 ? 8.5 : 10.5) / 34 * 1.15, rect.height * 0.8)
-        draw(legend, centredAt: NSPoint(x: rect.midX, y: rect.midY), size: size,
+        draw(legend, centredAt: NSPoint(x: rect.midX, y: rect.midY),
+             size: FeatureTourKeyboard.legendSize(place, unit: unit),
              color: tapped || held ? Colour.litLegend : Colour.legend)
     }
 
-    /// An arrow above the cap (down for HOLD and TAP, up for UP) and its word below the cap.
-    private func drawArrow(_ word: KeyboardPaint.Arrow.Word, at rect: NSRect) {
-        let color: NSColor
+    private func colour(_ word: KeyboardPaint.Arrow.Word) -> NSColor {
         switch word {
-        case .hold: color = Colour.litEdge
-        case .tap: color = Colour.tap
-        case .up: color = Colour.up
+        case .hold: return Colour.litEdge
+        case .tap: return Colour.tap
+        case .up: return Colour.up
         }
+    }
+
+    /// An arrow above the cap, down for HOLD and TAP, up for UP.
+    private func drawArrow(_ word: KeyboardPaint.Arrow.Word, at rect: NSRect) {
         let x = rect.midX
         let top = rect.minY - unit * 0.42
         let bottom = rect.minY - 1
@@ -312,16 +347,26 @@ final class FeatureTourKeyboardView: NSView {
         path.line(to: NSPoint(x: x, y: tip))
         path.line(to: NSPoint(x: x + head, y: barb))
         path.lineWidth = 2
-        color.setStroke()
+        colour(word).setStroke()
         path.stroke()
-        draw(word.rawValue, centredAt: NSPoint(x: x, y: rect.maxY + unit * 0.25), size: unit * 0.35, color: color)
+    }
+
+    fileprivate static func lettering(_ text: String, size: CGFloat, color: NSColor) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: size, weight: .semibold), .foregroundColor: color,
+        ])
     }
 
     private func draw(_ text: String, centredAt point: NSPoint, size: CGFloat, color: NSColor) {
-        let string = NSAttributedString(string: text, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: size, weight: .semibold), .foregroundColor: color,
-        ])
+        let string = Self.lettering(text, size: size, color: color)
         let fitted = string.size()
         string.draw(at: NSPoint(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2))
+    }
+}
+
+extension FeatureTourKeyboard {
+    /// How wide `text` comes out in the keyboard's lettering.
+    static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
+        FeatureTourKeyboardView.lettering(text, size: size, color: .black).size().width
     }
 }
