@@ -389,10 +389,16 @@ final class DictationController {
         if state == .idle { note(readyHint) }   // reflect a rebound wakeup in the menubar right away
     }
 
-    /// Arm the rebinding capture in the live tap (Settings Hotkeys tab). The next key press is reported
-    /// via `onCapture`; Escape reports `onCancel`. Routed through the controller because it owns the tap.
-    func beginHotkeyCapture(onCapture: @escaping (KeySpec) -> Void, onCancel: @escaping () -> Void) {
-        hotkey.beginCapture(onCapture: onCapture, onCancel: onCancel)
+    /// Ask the live tap to record a key (Settings Hotkeys tab). It arms once no key is down and no take is
+    /// running; the next press is reported via `onCapture` once released, Escape reports `onCancel`. Routed
+    /// through the controller because it owns the tap.
+    func beginHotkeyCapture(onWaiting: @escaping (Bool) -> Void,
+                            onCapture: @escaping (KeySpec) -> Void, onCancel: @escaping () -> Void) {
+        hotkey.beginCapture(onWaiting: onWaiting, onCapture: onCapture, onCancel: onCancel)
+    }
+    func whenHotkeysClear(onWaiting: @escaping () -> Void, onCancel: @escaping () -> Void,
+                          _ run: @escaping () -> Void) {
+        hotkey.whenClear(onWaiting: onWaiting, onCancel: onCancel, run)
     }
     func cancelHotkeyCapture() { hotkey.cancelCapture() }
 

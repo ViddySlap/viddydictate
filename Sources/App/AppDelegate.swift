@@ -213,8 +213,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // and the LM Studio server is started lazily on the first load. See docs/model-residency.md.
         // The registry owns this inverse notification; it is not one of the controller/coordinator contracts.
         // Hotkey rebinding: the Settings Hotkeys tab drives capture through the controller (tap owner).
-        settingsWC.onBeginHotkeyCapture = { [weak self] onCap, onCancel in
-            self?.controller.beginHotkeyCapture(onCapture: onCap, onCancel: onCancel)
+        settingsWC.onBeginHotkeyCapture = { [weak self] onWait, onCap, onCancel in
+            self?.controller.beginHotkeyCapture(onWaiting: onWait, onCapture: onCap, onCancel: onCancel)
+        }
+        settingsWC.onWhenHotkeysClear = { [weak self] onWait, onCancel, run in
+            self?.controller.whenHotkeysClear(onWaiting: onWait, onCancel: onCancel, run)
         }
         settingsWC.onCancelHotkeyCapture = { [weak self] in self?.controller.cancelHotkeyCapture() }
         settingsWC.onHotkeysChanged = { [weak self] in self?.controller.reloadHotkeys() }

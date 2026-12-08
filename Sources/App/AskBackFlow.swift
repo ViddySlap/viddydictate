@@ -131,10 +131,14 @@ struct AskCardModel: Equatable {
     let total: Int
     let question: AskBackQuestion
     var highlighted: Int
+    /// The configured wakeup's label, which the footer names. The controller sets it from the live map.
+    var wakeupLabel: String = "right \u{2325}"
 }
 
 enum AskCardText {
-    static let footer = "Tap right \u{2325} 1-4\u{00D7} \u{B7} \u{2191}\u{2193} \u{23CE} \u{B7} hold / to speak \u{B7} esc: you decide"
+    static func footer(wakeup: String) -> String {
+        "Tap \(wakeup) 1-4\u{00D7} \u{B7} \u{2191}\u{2193} \u{23CE} \u{B7} hold / to speak \u{B7} esc: you decide"
+    }
     static let readingCue = "Reading your take\u{2026}"
     // VDASK-4: the one-line status under the options while a voice answer is in progress or has just failed.
     static let voiceListening = "Listening\u{2026} release / to send"
@@ -167,7 +171,7 @@ enum AskVoiceStatus: Equatable {
 }
 
 enum AskBackKeyAction: Equatable {
-    case up, down, commit, esc, optionEsc, skipReview
+    case up, down, commit, esc, wakeupEsc, skipReview
 }
 
 enum AskBackKeyRouter {
@@ -178,19 +182,19 @@ enum AskBackKeyRouter {
     static let escape: Int64 = 53
 
     /// nil means the key is NOT swallowed. With no card up and no review running, nothing is ever swallowed.
-    /// While a review runs only plain Esc is taken (it skips the review); Option+Esc falls through to the
+    /// While a review runs only plain Esc is taken (it skips the review); wakeup+Esc falls through to the
     /// take's own cancel.
-    static func route(keyCode: Int64, optionHeld: Bool, cardUp: Bool, reviewing: Bool) -> AskBackKeyAction? {
+    static func route(keyCode: Int64, wakeupDown: Bool, cardUp: Bool, reviewing: Bool) -> AskBackKeyAction? {
         if cardUp {
             switch keyCode {
             case upArrow: return .up
             case downArrow: return .down
             case returnKey, keypadEnter: return .commit
-            case escape: return optionHeld ? .optionEsc : .esc
+            case escape: return wakeupDown ? .wakeupEsc : .esc
             default: return nil
             }
         }
-        if reviewing, keyCode == escape, !optionHeld { return .skipReview }
+        if reviewing, keyCode == escape, !wakeupDown { return .skipReview }
         return nil
     }
 }
@@ -447,7 +451,7 @@ final class AskBackFlow {
         beginWrite()
     }
 
-    /// Option+Esc while the review runs or the write runs (the controller's cancel of the whole take).
+    /// Wakeup+Esc while the review runs or the write runs (the controller's cancel of the whole take).
     func cancel() {
         guard isLive else { return }
         let was = phase
@@ -546,7 +550,7 @@ final class AskBackFlow {
             // Esc during a voice answer (pressed, recording or transcribing) drops it; the card stays up.
             if voicePhase != .idle { dropVoice(); return }
             decide(option: nil, how: .agentDecided)
-        case .optionEsc:
+        case .wakeupEsc:
             guard phase == .asking else { return }
             decide(option: nil, how: .agentDecided)      // same as on a card; decide() drops any voice answer
         case .skipReview:

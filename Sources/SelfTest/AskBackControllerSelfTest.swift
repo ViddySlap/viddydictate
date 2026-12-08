@@ -291,8 +291,8 @@ private final class TraceRig {
         ctl.traceCommitLevelPick()
         traceSettle()
     }
-    func key(_ code: Int64, option: Bool = false) -> Bool {
-        let taken = hotkey.keyTakenBeforeWakeup(keyCode: code, optionHeld: option)
+    func key(_ code: Int64, wakeup: Bool = false) -> Bool {
+        let taken = hotkey.keyTakenBeforeWakeup(keyCode: code, wakeupDown: wakeup)
         traceSettle()
         return taken
     }
@@ -396,20 +396,20 @@ enum AskBackControllerSelfTest {
                     && rig.ctl.traceAskFlow?.phase == .reviewing)
             check("trace: while reviewing a one-shot command counts as busy (S7)", rig.ctl.oneShotBusy)
             check("trace: while reviewing Return, Enter and the arrows are not swallowed",
-                  !rig.hotkey.takeAskBackKey(keyCode: TKey.ret, optionHeld: false)
-                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.enter, optionHeld: false)
-                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.up, optionHeld: false)
-                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.down, optionHeld: false))
+                  !rig.hotkey.takeAskBackKey(keyCode: TKey.ret, wakeupDown: false)
+                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.enter, wakeupDown: false)
+                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.up, wakeupDown: false)
+                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.down, wakeupDown: false))
             rig.answerReview()
             check("trace: a review with a question opens the card: state asking, card flag up, one card, no write yet",
                   rig.state == "asking" && rig.hotkey.askCardActive && !rig.hotkey.askReviewActive
                     && rig.card.shown.count == 1 && rig.writes.isEmpty && rig.hud.log.last != "thinking:on")
             check("trace: while a card is up a one-shot command counts as busy (S7)", rig.ctl.oneShotBusy)
             check("trace: the card swallows Return, up, down and Esc but not left or right",
-                  rig.hotkey.takeAskBackKey(keyCode: TKey.down, optionHeld: false)
-                    && rig.hotkey.takeAskBackKey(keyCode: TKey.up, optionHeld: false)
-                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.left, optionHeld: false)
-                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.right, optionHeld: false))
+                  rig.hotkey.takeAskBackKey(keyCode: TKey.down, wakeupDown: false)
+                    && rig.hotkey.takeAskBackKey(keyCode: TKey.up, wakeupDown: false)
+                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.left, wakeupDown: false)
+                    && !rig.hotkey.takeAskBackKey(keyCode: TKey.right, wakeupDown: false))
             traceSettle()
             check("trace: the pending History entry is already on disk with status asking and an empty text",
                   rig.entries(id).count == 1 && rig.entries(id)[0].status == "asking" && rig.entries(id)[0].text == "")
@@ -421,7 +421,7 @@ enum AskBackControllerSelfTest {
             check("trace: once the write runs both key flags are down",
                   !rig.hotkey.askCardActive && !rig.hotkey.askReviewActive)
             check("trace: while writing plain Esc is not swallowed in any app (the review flag is cleared)",
-                  !rig.key(TKey.esc) && !rig.hotkey.takeAskBackKey(keyCode: TKey.esc, optionHeld: false))
+                  !rig.key(TKey.esc) && !rig.hotkey.takeAskBackKey(keyCode: TKey.esc, wakeupDown: false))
             check("trace: while writing Return and the arrows are not swallowed",
                   !rig.key(TKey.ret) && !rig.key(TKey.up) && !rig.key(TKey.down))
             check("trace: nothing is pasted before the write returns", rig.pastes == 0)
@@ -438,26 +438,26 @@ enum AskBackControllerSelfTest {
             check("trace: a repeated write result pastes nothing more", rig.pastes == 1)
         }
 
-        // ---------------------------------------------------------------- Option+Esc during a review
+        // ---------------------------------------------------------------- wakeup+Esc during a review
         do {
             let rig = TraceRig(); defer { rig.close() }
             rig.startTake()
-            check("trace: Option+Esc during the review is swallowed and cancels the take (state idle, flow cancelled)",
-                  rig.key(TKey.esc, option: true) && rig.state == "idle" && rig.ctl.traceAskFlow?.phase == .cancelled
+            check("trace: wakeup+Esc during the review is swallowed and cancels the take (state idle, flow cancelled)",
+                  rig.key(TKey.esc, wakeup: true) && rig.state == "idle" && rig.ctl.traceAskFlow?.phase == .cancelled
                     && !rig.hotkey.askReviewActive)
             rig.answerReview()
             check("trace: a late review answer after the cancel opens no card and starts no write",
                   rig.card.shown.isEmpty && !rig.hotkey.askCardActive && rig.state == "idle" && rig.writes.isEmpty && rig.pastes == 0)
         }
 
-        // ---------------------------------------------------------------- Option+Esc during the write
+        // ---------------------------------------------------------------- wakeup+Esc during the write
         do {
             let rig = TraceRig(); defer { rig.close() }
             rig.toCard()
             let hid = rig.takeID
             _ = rig.key(TKey.ret)
-            check("trace: Option+Esc during the write cancels the take",
-                  rig.key(TKey.esc, option: true) && rig.state == "idle" && rig.ctl.traceAskFlow?.phase == .cancelled)
+            check("trace: wakeup+Esc during the write cancels the take",
+                  rig.key(TKey.esc, wakeup: true) && rig.state == "idle" && rig.ctl.traceAskFlow?.phase == .cancelled)
             rig.finishWrite()
             check("trace: the late write after the cancel pastes nothing", rig.pastes == 0 && rig.state == "idle")
             check("trace: the cancelled ask-back take keeps one History entry marked canceled",
@@ -485,12 +485,12 @@ enum AskBackControllerSelfTest {
             let idle = HotkeyMonitor()
             let all: [Int64] = [TKey.esc, TKey.ret, TKey.enter, TKey.up, TKey.down, TKey.left, TKey.right]
             check("trace: with no card, no review and no take no key is swallowed",
-                  all.allSatisfy { code in [false, true].allSatisfy { !idle.keyTakenBeforeWakeup(keyCode: code, optionHeld: $0) } })
+                  all.allSatisfy { code in [false, true].allSatisfy { !idle.keyTakenBeforeWakeup(keyCode: code, wakeupDown: $0) } })
             idle.takeActive = true
             check("trace: during a normal take Esc, Return and the arrows still pass through",
-                  all.allSatisfy { !idle.keyTakenBeforeWakeup(keyCode: $0, optionHeld: false) })
-            check("trace: during a normal take Option+Esc is still taken to cancel it",
-                  idle.keyTakenBeforeWakeup(keyCode: TKey.esc, optionHeld: true))
+                  all.allSatisfy { !idle.keyTakenBeforeWakeup(keyCode: $0, wakeupDown: false) })
+            check("trace: during a normal take wakeup+Esc is still taken to cancel it",
+                  idle.keyTakenBeforeWakeup(keyCode: TKey.esc, wakeupDown: true))
             traceSettle()
 
             var downs = 0, ups = 0, cardDowns = 0, cardUps = 0
@@ -526,8 +526,64 @@ enum AskBackControllerSelfTest {
                   rig.state == "idle" && !rig.hotkey.takeActive && rig.toasts.contains("toast:Nothing heard") && rig.card.shown.isEmpty)
             rig.pressDown()
             check("trace: a second press starts a second take", rig.state == "recording" && rig.newTakeStates.count == 2)
-            check("trace: Option+Esc during a normal take is swallowed and cancels it through the controller",
-                  rig.key(TKey.esc, option: true) && rig.state == "idle" && !rig.hotkey.takeActive)
+            check("trace: wakeup+Esc during a normal take is swallowed and cancels it through the controller",
+                  rig.key(TKey.esc, wakeup: true) && rig.state == "idle" && !rig.hotkey.takeActive)
+        }
+
+        // ---------------------------------------------------------------- VDONEKEY: real key events, the configured wakeup only
+        do {
+            // Through the tap's own handler: the wakeup goes down (flagsChanged or keyDown), then Esc is tapped.
+            func flags(_ rig: TraceRig, _ raw: UInt64) {
+                let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)!
+                e.flags = CGEventFlags(rawValue: raw)
+                _ = rig.hotkey.selfTestHandle(type: .flagsChanged, event: e)
+                traceSettle()
+            }
+            func send(_ rig: TraceRig, _ code: CGKeyCode, _ raw: UInt64 = 0) -> Bool {
+                let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
+                e.flags = CGEventFlags(rawValue: raw)
+                let taken = rig.hotkey.selfTestHandle(type: .keyDown, event: e) == nil
+                traceSettle()
+                return taken
+            }
+            let rightOption = CGEventFlags.maskAlternate.rawValue | 0x40
+            let wakeups: [(String, KeySpec)] = [
+                ("right Option", HotkeyMap.defaultWakeup),
+                ("right Command", .modifier(mask: 0x10, label: "right \u{2318}")),
+                ("a regular key", .regular(keyCode: 42, label: "W")),
+            ]
+            for (name, wakeup) in wakeups {
+                let rig = TraceRig(); defer { rig.close() }
+                rig.hotkey.map = HotkeyMap.defaults()
+                rig.hotkey.map.wakeup = wakeup
+                rig.toCard()
+                var held: UInt64 = 0
+                if wakeup.isModifier {
+                    held = wakeup.code == 0x40 ? rightOption : CGEventFlags.maskCommand.rawValue | 0x10
+                    flags(rig, held)
+                } else {
+                    _ = send(rig, CGKeyCode(wakeup.code))
+                }
+                let taken = send(rig, CGKeyCode(TKey.esc), held)
+                rig.clock.advance(by: 1.0); traceSettle()
+                check("onekey: on a card \(name) + Esc is agent-decides: no new take, one write with no answer",
+                      taken && rig.newTakeStates.isEmpty && rig.writes.count == 1 && rig.state == "writing"
+                        && rig.writes.first?.request.systemPrompt.contains(AskBackAnswersBlock.noAnswer) == true)
+                check("onekey: the card footer was given the \(name) label", rig.card.shown.last?.wakeupLabel == wakeup.label)
+            }
+            let rig = TraceRig(); defer { rig.close() }
+            rig.hotkey.map = HotkeyMap.defaults()
+            rig.startTake()
+            flags(rig, CGEventFlags.maskAlternate.rawValue | 0x20)
+            let left = CGEventFlags.maskAlternate.rawValue | 0x20
+            check("onekey: left Option + Esc during a review passes through: no skip, no cancel",
+                  !send(rig, CGKeyCode(TKey.esc), left) && rig.state == "reviewing" && rig.writes.isEmpty)
+            rig.answerReview()
+            check("onekey: left Option + Esc on a card passes through and the card stays up",
+                  !send(rig, CGKeyCode(TKey.esc), left) && rig.state == "asking" && rig.writes.isEmpty)
+            check("onekey: Return still answers that card", send(rig, CGKeyCode(TKey.ret)) && rig.state == "writing")
+            check("onekey: left Option + Esc during the write passes through and cancels nothing",
+                  !send(rig, CGKeyCode(TKey.esc), left) && rig.state == "writing")
         }
 
         // ---------------------------------------------------------------- ask-back off, Cleanup mode, short take: the old path
@@ -585,14 +641,14 @@ enum AskBackControllerSelfTest {
             Settings.isDictationActive = false
         }
 
-        // ---------------------------------------------------------------- S2: right Option + Esc on a card
+        // ---------------------------------------------------------------- S2: wakeup + Esc on a card
         do {
             // Esc at 200 ms: before the hold mark. Agent decides, no new take, the normal write and paste.
             let rig = TraceRig(); defer { rig.close() }
             rig.toCard()
             rig.pressDown()
             rig.clock.advance(by: 0.2)
-            let taken = rig.key(TKey.esc, option: true)
+            let taken = rig.key(TKey.esc, wakeup: true)
             rig.clock.advance(by: 1.0)
             check("trace S2: Esc at 200 ms under the press is agent-decides: no new take, one write with no answer",
                   taken && rig.newTakeStates.isEmpty && rig.writes.count == 1 && rig.state == "writing"
@@ -615,7 +671,7 @@ enum AskBackControllerSelfTest {
             check("trace S2: the old take waits: no write, no detached job, flow parked",
                   rig.writes.isEmpty && rig.ctl.traceParkedFlow?.phase == .parked && rig.ctl.traceAskFlow == nil)
             let before = rig.hud.log.count
-            let taken = rig.key(TKey.esc, option: true)
+            let taken = rig.key(TKey.esc, wakeup: true)
             check("trace S2: Esc under the same press discards the new take silently and the old take goes on as agent-decides",
                   taken && rig.state == "writing" && rig.writes.count == 1 && rig.ctl.traceParkedFlow == nil
                     && rig.writes[0].request.systemPrompt.contains(AskBackAnswersBlock.noAnswer)
@@ -797,7 +853,7 @@ enum AskBackControllerSelfTest {
             rig.pressDown()                                    // another take starts recording
             rig.writes.last?.done(.ok(traceCleaned)); traceSettle()
             check("held: the result waits behind a take that is recording", rig.state == "recording" && rig.pastes == 0 && rig.heldCount() == 1)
-            check("held: Option+Esc cancels that take", rig.key(TKey.esc, option: true) && rig.state == "idle")
+            check("held: wakeup+Esc cancels that take", rig.key(TKey.esc, wakeup: true) && rig.state == "idle")
             rig.clock.advance(by: 1)
             check("held: the held result still pastes after the cancel", rig.hook.finals == [traceCleaned] && rig.heldCount() == 0)
         }
@@ -1381,11 +1437,11 @@ enum AskBackControllerSelfTest {
             rig.startTake()
             rig.answerReview()
             rig.holdSlash(0.5)
-            check("voice: Option+Esc while transcribing is swallowed and the agent decides, as on a card",
-                  rig.key(TKey.esc, option: true) && rig.writes.count == 1 && rig.state == "writing"
+            check("voice: wakeup+Esc while transcribing is swallowed and the agent decides, as on a card",
+                  rig.key(TKey.esc, wakeup: true) && rig.writes.count == 1 && rig.state == "writing"
                     && rig.writes.first?.request.systemPrompt.contains(AskBackAnswersBlock.noAnswer) == true)
             rig.answerVoice("Monday")
-            check("voice: the late transcript after Option+Esc is ignored: no second write, answers unchanged",
+            check("voice: the late transcript after wakeup+Esc is ignored: no second write, answers unchanged",
                   rig.writes.count == 1 && rig.state == "writing"
                     && rig.writes.first?.request.systemPrompt.contains("A: Monday") == false)
             rig.finishWrite()
@@ -1397,8 +1453,8 @@ enum AskBackControllerSelfTest {
             rig.answerReview(twoQuestionsJSON)
             rig.slash(down: true)
             rig.clock.advance(by: 0.5); traceSettle()
-            check("voice: Option+Esc while recording stops the recording and decides the card",
-                  rig.key(TKey.esc, option: true) && rig.voiceDiscards == 1 && rig.state == "asking" && rig.card.shown.count == 2)
+            check("voice: wakeup+Esc while recording stops the recording and decides the card",
+                  rig.key(TKey.esc, wakeup: true) && rig.voiceDiscards == 1 && rig.state == "asking" && rig.card.shown.count == 2)
             rig.slash(down: false)
             check("voice: and the release after it sends nothing", rig.voiceDone.isEmpty && rig.writes.isEmpty)
         }
@@ -1473,7 +1529,7 @@ enum AskBackControllerSelfTest {
             rig.startTake()
             rig.answerReview()
             rig.slash(down: true)
-            rig.key(TKey.esc, option: true)
+            rig.key(TKey.esc, wakeup: true)
             check("voice: the card closed under a held / : its autorepeat is still swallowed, its release is swallowed once and clears the flag",
                   !rig.hotkey.askCardActive && rig.slash(down: true, autorepeat: true) && rig.slash(down: false) && !rig.slash(down: false))
             check("voice: a fresh / press with no card up afterwards is not swallowed (nor its release)",
@@ -1752,8 +1808,8 @@ enum AskBackControllerSelfTest {
             rig.hotkey.onCommand?(.email)
             let armed = TransformArmState.shared.armedOneShot?.lifetime == .perTake && rig.state == "recording"
             let before = rig.hud.toggles.count
-            let swallowed = rig.key(TKey.esc, option: true)
-            check("pill: Option+Esc on an armed take pushes a fresh ? state after the arm is cleared",
+            let swallowed = rig.key(TKey.esc, wakeup: true)
+            check("pill: wakeup+Esc on an armed take pushes a fresh ? state after the arm is cleared",
                   armed && swallowed && rig.state == "idle" && TransformArmState.shared.armedOneShot == nil
                     && rig.hud.toggles.count > before && rig.hud.toggleSlotEmpty.last == true
                     && rig.hud.toggles.last == rig.ctl.askBackToggleState() && rig.hud.toggles.last?.bright == false)

@@ -50,7 +50,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Hotkey-rebinding plumbing: the Hotkeys tab arms/cancels capture in the live tap and reports
     /// persisted changes, all routed through the controller (which owns the tap). Wired by AppDelegate.
-    var onBeginHotkeyCapture: ((@escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
+    var onBeginHotkeyCapture: ((@escaping (Bool) -> Void, @escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
+    var onWhenHotkeysClear: ((@escaping () -> Void, @escaping () -> Void, @escaping () -> Void) -> Void)?
     var onCancelHotkeyCapture: (() -> Void)?
     var onHotkeysChanged: (() -> Void)?
 
@@ -61,6 +62,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private weak var stickySkillsView: StickySkillsSettingsView?
     private weak var speechView: WhisperSpeechSettingsView?
     private weak var setupView: SetupSettingsView?
+    private weak var hotkeysView: HotkeysSettingsView?
     /// One flow for getting a provider connected (Public V1 spec W4, item P9), shared by the Setup tab's
     /// per-provider sign-in buttons - both of them, since L4 moved Codex's here - and the Hotkeys tab's
     /// inline rescue (D6). The first-run window owns a second presenter only because it outlives no window
@@ -156,6 +158,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // The wait sheet dies with its host window, so the poll behind it has to stop too rather than keep
         // spawning a status check every two seconds for the rest of its 15-minute bound.
         ClaudeConnectionController.shared.cancelSignIn()
+        hotkeysView?.endCapture()
         onCancelHotkeyCapture?()   // never leave the tap armed for capture after the window closes
     }
 
@@ -237,9 +240,11 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// prompt are edited in the same card without leaving the tab.
     private func buildHotkeysContent() -> NSView {
         let v = HotkeysSettingsView(width: contentWidth)
-        v.beginCapture = { [weak self] onCap, onCancel in self?.onBeginHotkeyCapture?(onCap, onCancel) }
+        v.beginCapture = { [weak self] onWait, onCap, onCancel in self?.onBeginHotkeyCapture?(onWait, onCap, onCancel) }
+        v.whenKeysClear = { [weak self] onWait, onCancel, run in self?.onWhenHotkeysClear?(onWait, onCancel, run) }
         v.cancelCapture = { [weak self] in self?.onCancelHotkeyCapture?() }
         v.onChanged = { [weak self] in self?.onHotkeysChanged?() }
+        hotkeysView = v
         return HotkeysTabView(hotkeys: v, routing: buildModelsPowerContent())
     }
 

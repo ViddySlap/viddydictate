@@ -22,10 +22,13 @@ import Cocoa
 final class HotkeysSettingsView: NSView {
     override var isFlipped: Bool { true }
 
-    /// Arm capture in the live tap. The view passes a (onCapture, onCancel) pair; the controller wires
+    /// Ask the live tap to record a key. The view passes (onWaiting, onCapture, onCancel); the controller wires
     /// these to `HotkeyMonitor.beginCapture`.
-    var beginCapture: ((@escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
-    /// Cancel an in-flight capture (the view closed / a second click).
+    var beginCapture: ((@escaping (Bool) -> Void, @escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
+    /// Run a restore once no key is down and no take is running: (onWaiting, onCancel, restore), wired to
+    /// `HotkeyMonitor.whenClear`.
+    var whenKeysClear: ((@escaping () -> Void, @escaping () -> Void, @escaping () -> Void) -> Void)?
+    /// Cancel an in-flight capture (the view closed / a second click / a click elsewhere).
     var cancelCapture: (() -> Void)?
     /// Fired after any persisted change so the controller can reload the live tap (map + custom chords).
     var onChanged: (() -> Void)?
@@ -42,6 +45,8 @@ final class HotkeysSettingsView: NSView {
     private let stickySkillStore: StickySkillStore
     private var capturing = false
     private weak var capturingButton: KeycapButton?
+    /// Watches for a click away from the recording keycap; installed only while one records or waits.
+    private var clickAwayMonitor: Any?
     private var statusLabel: NSTextField!
     private var statusTimer: Timer?
 
@@ -333,20 +338,47 @@ final class HotkeysSettingsView: NSView {
 
     @objc private func keycapClicked(_ sender: KeycapButton) {
         guard let owner = sender.owner else { return }
-        if capturing { return }
+        if capturing {
+            let again = sender === capturingButton
+            cancelActiveCapture()
+            if again { return }
+        }
         capturing = true
+        watchForClickAway()
         capturingButton = sender
         sender.setCapturing(true)
         clearStatus()
-        beginCapture?({ [weak self] spec in
+        beginCapture?({ [weak sender] waiting in
+            if waiting { sender?.setWaiting() } else { sender?.setCapturing(true) }
+        }, { [weak self] spec in
             self?.handleCaptured(spec, owner: owner, button: sender)
         }, { [weak self] in
             self?.handleCancelled(owner: owner, button: sender)
         })
     }
 
+    private func watchForClickAway() {
+        stopWatchingForClickAway()
+        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            [weak self] event in
+            if let self, self.capturing, !self.isOnCapturingButton(event) { self.cancelActiveCapture() }
+            return event
+        }
+    }
+
+    private func stopWatchingForClickAway() {
+        if let monitor = clickAwayMonitor { NSEvent.removeMonitor(monitor) }
+        clickAwayMonitor = nil
+    }
+
+    private func isOnCapturingButton(_ event: NSEvent) -> Bool {
+        guard let button = capturingButton, event.window === button.window else { return false }
+        return button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+    }
+
     private func handleCaptured(_ spec: KeySpec, owner: HotkeyOwner, button: KeycapButton) {
         capturing = false
+        stopWatchingForClickAway()
         button.setCapturing(false)
         if let other = HotkeyConflicts.owner(of: spec, in: map, custom: visibleCustomModes,
                                              excluding: owner) {
@@ -366,6 +398,7 @@ final class HotkeysSettingsView: NSView {
 
     private func handleCancelled(owner: HotkeyOwner, button: KeycapButton) {
         capturing = false
+        stopWatchingForClickAway()
         button.setCapturing(false)
         button.setKeyLabel(currentLabel(owner))
     }
@@ -439,34 +472,55 @@ final class HotkeysSettingsView: NSView {
 
     @objc private func restoreOne(_ sender: NSButton) {
         guard let key = stripIdentifierPrefix(sender.identifier, prefix: "hotkey-restore|") else { return }
-        if capturing { cancelActiveCapture() }
-        switch key {
-        case "wakeup": map.restoreDefault(.wakeup)
-        default:
-            if key.hasPrefix("builtin:"), let c = HotkeyCommand(rawValue: String(key.dropFirst("builtin:".count))) {
-                map.restoreDefault(.command(c))
+        restoreWhenKeysClear { [weak self] in
+            guard let self else { return }
+            switch key {
+            case "wakeup": self.map.restoreDefault(.wakeup)
+            default:
+                if key.hasPrefix("builtin:"), let c = HotkeyCommand(rawValue: String(key.dropFirst("builtin:".count))) {
+                    self.map.restoreDefault(.command(c))
+                }
             }
+            self.map.save()
+            self.onChanged?()
+            self.onStructuralChange?()
+            self.rebuild()
         }
-        map.save()
-        onChanged?()
-        onStructuralChange?()
-        rebuild()
     }
 
     @objc private func restoreAll() {
+        restoreWhenKeysClear { [weak self] in
+            guard let self else { return }
+            self.map = HotkeyMap.defaults()
+            self.map.save()
+            self.clearStatus()
+            self.onChanged?()
+            self.onStructuralChange?()
+            self.rebuild()
+        }
+    }
+
+    /// A restore is a rebind too, so it waits at the same gate as a recording.
+    private func restoreWhenKeysClear(_ restore: @escaping () -> Void) {
         if capturing { cancelActiveCapture() }
-        map = HotkeyMap.defaults()
-        map.save()
-        clearStatus()
-        onChanged?()
-        onStructuralChange?()
-        rebuild()
+        guard let whenKeysClear else { restore(); return }
+        whenKeysClear({ [weak self] in
+            self?.clearStatus()
+            self?.statusLabel.stringValue = "Let go of all keys"
+        }, { [weak self] in self?.clearStatus() }, restore)
+    }
+
+    /// The window is closing: a recording or a waiting key box ends, and so does its click-away monitor.
+    func endCapture() {
+        if capturing { cancelActiveCapture() }
     }
 
     private func cancelActiveCapture() {
         capturing = false
+        stopWatchingForClickAway()
         cancelCapture?()
         capturingButton?.setCapturing(false)
+        if let button = capturingButton, let owner = button.owner { button.setKeyLabel(currentLabel(owner)) }
     }
 
     // MARK: - helpers
@@ -576,17 +630,29 @@ final class KeycapButton: NSButton {
         super.init(frame: .zero)
         bezelStyle = .roundRect
         setButtonType(.momentaryPushIn)
-        font = NSFont(name: "Helvetica Neue", size: 12) ?? .systemFont(ofSize: 12, weight: .medium)
         setKeyLabel(keyLabel)
     }
     required init?(coder: NSCoder) { fatalError("no coder") }
 
     func setKeyLabel(_ label: String) {
+        useFont(size: 12)
         title = label
         contentTintColor = nil
     }
 
+    /// Recording is asked for but a key is down or a take is running. Smaller type: it has to fit the keycap.
+    func setWaiting() {
+        useFont(size: 11)
+        title = "Let go of all keys"
+        contentTintColor = Phosphor.green
+    }
+
+    private func useFont(size: CGFloat) {
+        font = NSFont(name: "Helvetica Neue", size: size) ?? .systemFont(ofSize: size, weight: .medium)
+    }
+
     func setCapturing(_ on: Bool) {
+        useFont(size: 12)
         if on {
             title = "press a key…"
             contentTintColor = Phosphor.green

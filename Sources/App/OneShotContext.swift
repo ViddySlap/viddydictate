@@ -139,7 +139,7 @@ protocol OneShotContext: AnyObject {
 
     /// VDASK-7: host the same ask-back flow for Option+P's selected text. `releaseLatch` drops the registry's
     /// busy latch when the card parks (a new take), the flow finishes landing, or it is cancelled; `reacquire`
-    /// takes it back if an Option+Esc under the hold resumes the old Option+P take.
+    /// takes it back if a wakeup+Esc (the configured wakeup) under the hold resumes the old Option+P take.
     func startSelectionAskBack(_ request: SelectionAskRequest,
                                releaseLatch: @escaping () -> Void,
                                reacquireLatch: @escaping () -> Void)

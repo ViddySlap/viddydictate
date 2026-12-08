@@ -107,13 +107,13 @@ enum AskBackFlowSelfTest {
             check("flow: no questions writes at once with no card", h.cards.isEmpty && h.writes.count == 1 && h.writes[0].questions.isEmpty)
         }
 
-        // Esc, Option+Esc, skip, cancel
+        // Esc, wakeup+Esc, skip, cancel
         do {
             let h = H(); h.flow.start(); h.review([H.question(1)]); h.flow.key(.esc)
             check("keys: Esc during a card is agent-decides and the take continues",
                   h.writes.count == 1 && h.writes[0].answers == [AskBackAnswer(text: nil, how: .agentDecided)])
-            let o = H(); o.flow.start(); o.review([H.question(1)]); o.flow.key(.optionEsc)
-            check("keys: Option+Esc during a card is agent-decides, not a cancel", o.writes.count == 1 && o.flow.phase == .writing)
+            let o = H(); o.flow.start(); o.review([H.question(1)]); o.flow.key(.wakeupEsc)
+            check("keys: wakeup+Esc during a card is agent-decides, not a cancel", o.writes.count == 1 && o.flow.phase == .writing)
             let r = H(); r.flow.start(); let id = r.reviews[0]; r.flow.cancel()
             r.flow.reviewOutcome(id, .result(AskBackReviewResult(spots: [], questions: [H.question(1)])))
             check("keys: cancel during reviewing drops a late review answer", r.flow.phase == .cancelled && r.cards.isEmpty && r.writes.isEmpty)
@@ -159,7 +159,7 @@ enum AskBackFlowSelfTest {
         // S2: right Option + Esc on a card
         do {
             let early = H(); early.flow.start(); early.review([H.question(1)])
-            early.flow.optionDown(); early.clock.advance(to: 0.2); early.flow.key(.optionEsc); early.clock.advance(to: 1.0)
+            early.flow.optionDown(); early.clock.advance(to: 0.2); early.flow.key(.wakeupEsc); early.clock.advance(to: 1.0)
             check("S2 chord: Esc at 200 ms is agent-decides and no new take starts",
                   early.newTakes == 0 && early.detached.isEmpty && early.writes.count == 1
                     && early.writes[0].answers == [AskBackAnswer(text: nil, how: .agentDecided)])
@@ -199,14 +199,17 @@ enum AskBackFlowSelfTest {
         // keys router
         do {
             var noCard = false
-            for code in Int64(0)...127 { for opt in [false, true] where AskBackKeyRouter.route(keyCode: code, optionHeld: opt, cardUp: false, reviewing: false) != nil { noCard = true } }
+            for code in Int64(0)...127 { for opt in [false, true] where AskBackKeyRouter.route(keyCode: code, wakeupDown: opt, cardUp: false, reviewing: false) != nil { noCard = true } }
             var up: Set<Int64> = []
-            for code in Int64(0)...127 where AskBackKeyRouter.route(keyCode: code, optionHeld: false, cardUp: true, reviewing: false) != nil { up.insert(code) }
+            for code in Int64(0)...127 where AskBackKeyRouter.route(keyCode: code, wakeupDown: false, cardUp: true, reviewing: false) != nil { up.insert(code) }
             check("router: no key is swallowed when no card is up", !noCard)
             check("router: with a card up only up, down, Return, Enter and Esc are taken", up == [126, 125, 36, 76, 53])
             check("router: while a review runs only plain Esc is taken",
-                  AskBackKeyRouter.route(keyCode: 53, optionHeld: false, cardUp: false, reviewing: true) == .skipReview
-                    && AskBackKeyRouter.route(keyCode: 53, optionHeld: true, cardUp: false, reviewing: true) == nil)
+                  AskBackKeyRouter.route(keyCode: 53, wakeupDown: false, cardUp: false, reviewing: true) == .skipReview
+                    && AskBackKeyRouter.route(keyCode: 53, wakeupDown: true, cardUp: false, reviewing: true) == nil)
+            check("router: on a card Esc with the wakeup held is wakeup+Esc, without it plain Esc",
+                  AskBackKeyRouter.route(keyCode: 53, wakeupDown: true, cardUp: true, reviewing: false) == .wakeupEsc
+                    && AskBackKeyRouter.route(keyCode: 53, wakeupDown: false, cardUp: true, reviewing: false) == .esc)
         }
 
         // 50-word gate on the take path
@@ -233,7 +236,7 @@ enum AskBackFlowSelfTest {
 
         // card text and placement
         check("card: footer, progress, you-said and option lines",
-              AskCardText.footer == "Tap right \u{2325} 1-4\u{00D7} \u{B7} \u{2191}\u{2193} \u{23CE} \u{B7} hold / to speak \u{B7} esc: you decide"
+              AskCardText.footer(wakeup: "right \u{2325}") == "Tap right \u{2325} 1-4\u{00D7} \u{B7} \u{2191}\u{2193} \u{23CE} \u{B7} hold / to speak \u{B7} esc: you decide"
                 && AskCardText.progress(index: 0, total: 3) == "1 of 3" && AskCardText.progress(index: 0, total: 1) == nil
                 && AskCardText.youSaid("x") == "You said: \"x\""
                 && AskCardText.optionLine(number: 2, text: "Monday", highlighted: true) == "\u{25B8} 2  Monday")
@@ -417,9 +420,9 @@ enum AskBackFlowSelfTest {
             check("voice: Esc while transcribing drops the answer, the late transcript is ignored, the card stays",
                   h.flow.phase == .asking && h.writes.isEmpty && h.flow.answers[1] == nil)
             h.holdSlash(0.5)
-            h.flow.key(.optionEsc)
+            h.flow.key(.wakeupEsc)
             h.flow.voiceTranscript(h.voiceStops[3], text: "late")
-            check("voice: Option+Esc while transcribing is agent-decides and the late transcript is ignored",
+            check("voice: wakeup+Esc while transcribing is agent-decides and the late transcript is ignored",
                   h.writes.count == 1 && h.flow.answers[1] == AskBackAnswer(text: nil, how: .agentDecided))
         }
         do {

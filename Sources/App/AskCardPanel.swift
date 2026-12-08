@@ -147,7 +147,7 @@ final class AskCardPanel: NSObject, AskCardPresenting {
         let question = text(card.question.question, size: 14, bold: true, alpha: 0.95)
         let said = text(AskCardText.youSaid(card.question.quote), size: 12, bold: false, alpha: 0.85)
         let why = text(card.question.why, size: 11, bold: false, alpha: 0.5)
-        let footer = text(AskCardText.footer, size: 11, bold: false, alpha: 0.5)
+        let footer = text(AskCardText.footer(wakeup: card.wakeupLabel), size: 11, bold: false, alpha: 0.5)
         footer.maximumNumberOfLines = 1
         let progress = AskCardText.progress(index: card.index, total: card.total)
             .map { text($0, size: 11, bold: false, alpha: 0.6) }

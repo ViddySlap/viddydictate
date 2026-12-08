@@ -9,6 +9,9 @@ import CoreGraphics
 ///     never types. Chords are regular keys by default but may also be modifiers.
 /// A **capture** mode (used by the Settings rebinding table) swallows the next key press and reports
 /// it as a `KeySpec` instead of running any command — so binding a key never triggers a dictation.
+/// Capture arms only once no key is down and no take or ask card is active, and reports only once every
+/// key is up again, so a rebind never happens under a held press. Until it arms, keys act as if nothing had
+/// been asked. A press that began inside a capture stays the capture's until it ends, even after a cancel.
 /// Requires Input Monitoring + Accessibility.
 final class HotkeyMonitor {
     private struct ModalPicker {
@@ -19,8 +22,8 @@ final class HotkeyMonitor {
         let onCancel: (() -> Void)?
     }
 
-    /// The live binding map. Swap it (then nothing else) to apply a rebind; reads are lock-free on the
-    /// main thread where the tap callback dispatches.
+    /// The binding map in force. Assign a new one (then nothing else) to apply a rebind; reads are lock-free on
+    /// the main thread where the tap callback dispatches. Assign while keys may be down only through `whenClear`.
     var map = HotkeyMap.defaults()
 
     var onRightOptionDown: (() -> Void)?   // wakeup down
@@ -41,8 +44,32 @@ final class HotkeyMonitor {
     var onCustomCommand: ((String) -> Void)?
 
     /// Rebinding capture (Settings Hotkeys tab). While `captureActive`, the tap swallows the next key
-    /// press and reports it instead of running any command — Escape cancels. Set by `beginCapture`.
+    /// press and reports it instead of running any command — Escape cancels. `beginCapture` arms it once clear.
     private(set) var captureActive = false
+    /// What waits for the gate (`runIfClear`): arming a capture, delivering a captured key, or a Settings restore.
+    private var onClear: (() -> Void)?
+    private var clearTimer: Timer?
+    /// Restores waiting for the gate, in the order asked. A recording request drops them.
+    private var waitingRestores: [() -> Void] = []
+    /// Keys whose press a capture (or the wakeup, ahead of the gate) swallowed: their repeats and release never
+    /// reach anything else. Outlives a cancel.
+    private var swallowedByCapture: Set<Int64> = []
+    /// Modifiers that went down inside a capture and have not come up: not a wakeup press. Outlives a cancel.
+    private var modifiersFromCapture: Int64 = 0
+    /// The keyboard as the system has it now, not as the tap last saw it: a release can be lost. Either state
+    /// table counts, so a press the tap itself swallowed still reads as down.
+    var readKeyDown: (CGKeyCode) -> Bool = {
+        CGEventSource.keyState(.combinedSessionState, key: $0) || CGEventSource.keyState(.hidSystemState, key: $0)
+    }
+    var readModifierFlags: () -> CGEventFlags = {
+        CGEventFlags(rawValue: CGEventSource.flagsState(.combinedSessionState).rawValue
+                        | CGEventSource.flagsState(.hidSystemState).rawValue)
+    }
+    /// Caps Lock is a lock, not a held modifier: neither its flag nor its key holds the gate.
+    private static let capsLockKeyCode: CGKeyCode = 57
+    private static let heldModifierFlags: UInt64 = UInt64(KeyNaming.allModifierBits)
+        | CGEventFlags.maskShift.rawValue | CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue
+        | CGEventFlags.maskCommand.rawValue | CGEventFlags.maskSecondaryFn.rawValue
     private var onKeyCaptured: ((KeySpec) -> Void)?
     private var onCaptureCancelled: (() -> Void)?
     /// The shift bit pressed during a capture but not yet committed (see `handleCapture`): shift doubles as a
@@ -92,8 +119,8 @@ final class HotkeyMonitor {
     var onPasteWhileArmed: (() -> Void)?
 
     /// Take controls (notes-bullseye BT5). While `takeActive` (a dictation take is recording / locked / in its
-    /// final processing) the tap swallows Option+Esc and routes it to `onCancelTake`, so Option+Esc aborts the
-    /// in-progress take instead of reaching the focused app. When no take is active, or Option is not held,
+    /// final processing) the tap swallows wakeup+Esc and routes it to `onCancelTake`, so wakeup+Esc aborts the
+    /// in-progress take instead of reaching the focused app. When no take is active, or the wakeup is not held,
     /// Escape passes through as a normal key. Mirrored from the controller's `setActive`. The transient pickers
     /// above take Escape priority (their blocks run first), so an Esc during the A/B / level pick cancels the
     /// pick, not the whole take.
@@ -102,7 +129,7 @@ final class HotkeyMonitor {
     var onCancelTake: (() -> Void)?
 
     /// VDASK-3 ask-back. `askCardActive`: a question card is up. The tap then swallows up / down / Return / Esc
-    /// (Option+Esc too) and routes them to `onAskBackKey`, and sends the wakeup key's press and release to
+    /// (wakeup+Esc too) and routes them to `onAskBackKey`, and sends the wakeup key's press and release to
     /// `onAskCardOptionDown` / `onAskCardOptionUp` (tap counting and hold detection live in `AskBackFlow`)
     /// instead of `onRightOptionDown` / `onRightOptionUp`. `askReviewActive`: the review call is running; only
     /// plain Esc is taken (it skips the review). With both false nothing here swallows or reroutes anything.
@@ -173,20 +200,84 @@ final class HotkeyMonitor {
 
     // MARK: capture (rebinding)
 
-    /// Arm capture: the next key press is reported via `onCapture` (or `onCancel` on Escape) instead of
-    /// running a command. Safe to call from the main thread (the Settings UI). Cancels any prior arm.
-    func beginCapture(onCapture: @escaping (KeySpec) -> Void, onCancel: @escaping () -> Void) {
+    /// Ask to record the next key press: it is reported via `onCapture` (or `onCancel` on Escape while recording)
+    /// instead of running a command. Safe to call from the main thread (the Settings UI). Replaces any prior request.
+    /// `onWaiting(true)` means a key is down or a take or card is active; `onWaiting(false)` means recording.
+    func beginCapture(onWaiting: @escaping (Bool) -> Void = { _ in },
+                      onCapture: @escaping (KeySpec) -> Void, onCancel: @escaping () -> Void) {
+        cancelCapture()
         onKeyCaptured = onCapture
+        request(onWaiting: { onWaiting(true) }, onCancel: onCancel) { [unowned self] in
+            captureActive = true
+            onWaiting(false)
+        }
+    }
+
+    /// Run a restore once no key or modifier is down and no take or ask card is active: now if that is already so,
+    /// else after `onWaiting`. `cancelCapture` drops it. Replaces a recording; restores already waiting run first.
+    func whenClear(onWaiting: () -> Void, onCancel: @escaping () -> Void, _ restore: @escaping () -> Void) {
+        let earlier = waitingRestores
+        cancelCapture()
+        waitingRestores = earlier + [restore]
+        request(onWaiting: onWaiting, onCancel: onCancel) { [unowned self] in
+            let restores = waitingRestores
+            waitingRestores = []
+            restores.forEach { $0() }
+        }
+    }
+
+    private func request(onWaiting: () -> Void, onCancel: @escaping () -> Void, _ action: @escaping () -> Void) {
         onCaptureCancelled = onCancel
-        pendingShiftMask = nil
-        captureActive = true
+        holdUntilClear(action)
+        runIfClear()
+        if onClear != nil { onWaiting() }
     }
 
     func cancelCapture() {
         captureActive = false
+        onClear = nil
+        waitingRestores = []
+        clearTimer?.invalidate()
+        clearTimer = nil
         onKeyCaptured = nil
         onCaptureCancelled = nil
         pendingShiftMask = nil
+    }
+
+    /// The timer covers what no key event announces: a take or card ending, and a release the tap never got.
+    private func holdUntilClear(_ action: @escaping () -> Void) {
+        onClear = action
+        clearTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.runIfClear() }
+        RunLoop.main.add(timer, forMode: .common)
+        clearTimer = timer
+    }
+
+    /// The gate. Never called from inside the tap callback.
+    private func runIfClear() {
+        guard let action = onClear, !takeActive, !askCardActive, !askReviewActive, !anythingHeld() else { return }
+        onClear = nil
+        clearTimer?.invalidate()
+        clearTimer = nil
+        forgetHeldKeys()
+        action()
+    }
+
+    private func anythingHeld() -> Bool {
+        if readModifierFlags().rawValue & Self.heldModifierFlags != 0 { return true }
+        return (0..<CGKeyCode(128)).contains { $0 != Self.capsLockKeyCode && readKeyDown($0) }
+    }
+
+    /// Every key is physically up, so anything still latched lost its release.
+    /// Its key-up may still be on the way to the tap, so a swallowed press keeps its key-up swallowed.
+    private func forgetHeldKeys() {
+        if regularWakeupLatched { swallowedByCapture.insert(map.wakeup.code) }
+        if askVoiceKeyTaken || askVoiceReleasedEarly { swallowedByCapture.insert(Self.slashKeyCode) }
+        if wakeupHeld { releaseWakeup() }
+        currentModifierBits = 0
+        modifiersFromCapture = 0
+        releaseAskVoiceKeyIfTaken()
+        askVoiceReleasedEarly = false
     }
 
     // MARK: tap
@@ -197,12 +288,27 @@ final class HotkeyMonitor {
             Log.write("tap DISABLED (\(type == .tapDisabledByTimeout ? "timeout" : "userInput")) — re-enabling")
             if let tap = tap { CGEvent.tapEnable(tap: tap, enable: true) }
             releaseAskVoiceKeyIfTaken()      // the keyUp of a held `/` may have been lost with the tap
+            modifiersFromCapture &= Int64(bitPattern: readModifierFlags().rawValue)
             return Unmanaged.passUnretained(event)
+        }
+
+        // A waiting action looks again once this event has been handled.
+        if onClear != nil { DispatchQueue.main.async { self.runIfClear() } }
+
+        let own = SyntheticKeystroke.isOwn(event)
+        let code = event.getIntegerValueField(.keyboardEventKeycode)
+        // A captured modifier is forgotten once any key event shows it up: its own release may have been lost.
+        // Our own events carry the flags we gave them, not the keyboard's.
+        if !own { modifiersFromCapture &= Int64(bitPattern: event.flags.rawValue) }
+        if !own, type == .keyUp, swallowedByCapture.remove(code) != nil { return nil }
+        if !own, type == .keyDown, swallowedByCapture.contains(code) {
+            if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
+            swallowedByCapture.remove(code)          // a fresh press: the release was lost
         }
 
         // Rebinding capture takes absolute priority so binding a key never starts a dictation.
         if captureActive {
-            if SyntheticKeystroke.isOwn(event) {
+            if own {
                 return Unmanaged.passUnretained(event)
             }
             return handleCapture(type: type, event: event)
@@ -220,10 +326,8 @@ final class HotkeyMonitor {
                                modifiersClear: true) { return nil }
             let w = map.wakeup
             if !w.isModifier, event.getIntegerValueField(.keyboardEventKeycode) == w.code, wakeupHeld {
-                wakeupHeld = false
-                regularWakeupLatched = false
                 Log.write("wakeup (regular) UP")
-                fireWakeup(down: false)
+                releaseWakeup()
                 return nil   // consumed
             }
             return Unmanaged.passUnretained(event)
@@ -242,10 +346,10 @@ final class HotkeyMonitor {
         let w = map.wakeup
         // Wakeup held-state when the wakeup is a modifier.
         if w.isModifier {
-            let held = (bits & w.code) != 0
+            let held = (bits & ~modifiersFromCapture & w.code) != 0
             if held != wakeupHeld {
-                wakeupHeld = held
                 Log.write("wakeup (mod) \(held ? "DOWN" : "UP")")
+                wakeupHeld = held
                 fireWakeup(down: held)
             }
         }
@@ -286,12 +390,14 @@ final class HotkeyMonitor {
 
         let f = event.flags
         let autorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-        if takeAskVoiceKey(keyCode: keyCode, down: true,
+        // The wakeup is never a card key: not `/` here, not Return or an arrow in `takeAskBackKey`.
+        if !isRegularWakeup(keyCode), takeAskVoiceKey(keyCode: keyCode, down: true,
                            modifiersClear: Self.askVoiceModifiersClear(command: f.contains(.maskCommand),
                                                                        control: f.contains(.maskControl),
                                                                        option: f.contains(.maskAlternate)),
                            autorepeat: autorepeat) { return nil }
-        if keyTakenBeforeWakeup(keyCode: keyCode, optionHeld: event.flags.contains(.maskAlternate)) { return nil }
+        if keyTakenBeforeWakeup(keyCode: keyCode, wakeupDown: wakeupDown(for: f),
+                                optionHeld: f.contains(.maskAlternate)) { return nil }
 
         let w = map.wakeup
         // Regular-key wakeup: latch on its keyDown (swallow autorepeat), fire once.
@@ -324,18 +430,22 @@ final class HotkeyMonitor {
 
     /// The first three key steps of the tap, in priority order; true means the key is swallowed. Internal so the
     /// headless controller trace test can drive the routing without a CGEvent tap.
-    func keyTakenBeforeWakeup(keyCode: Int64, optionHeld: Bool) -> Bool {
+    func keyTakenBeforeWakeup(keyCode: Int64, wakeupDown: Bool, optionHeld: Bool = false) -> Bool {
         // Transient pickers take priority over take-cancel and normal hotkeys. Matching navigation
         // keys are swallowed so they never reach the focused field.
         if dispatchModalPickerKey(keyCode) { return true }
 
-        // VDASK-3: the ask-back card (and, for plain Esc, the review wait). Nothing is taken when neither is up.
-        if takeAskBackKey(keyCode: keyCode, optionHeld: optionHeld) { return true }
+        // An Option that is not the wakeup is no key of ours: that Esc is the focused app's. It is neither a cancel
+        // nor a plain Esc (which would skip a review or decide a card).
+        if keyCode == escapeKeyCode, optionHeld, !wakeupDown { return false }
 
-        // BT5: Option+Esc aborts an in-progress take. Only while a take is active (recording / locked / final
-        // processing) AND Option is held; otherwise Esc is a normal key and passes through. Placed AFTER the
+        // VDASK-3: the ask-back card (and, for plain Esc, the review wait). Nothing is taken when neither is up.
+        if takeAskBackKey(keyCode: keyCode, wakeupDown: wakeupDown) { return true }
+
+        // BT5: wakeup+Esc aborts an in-progress take. Only while a take is active (recording / locked / final
+        // processing) AND the configured wakeup is held; otherwise Esc is a normal key and passes through. Placed AFTER the
         // picker blocks so an Esc during the A/B / level pick cancels the pick (handled above), not the whole take.
-        if NotesUndoLogic.escapeAborts(keyCode: keyCode, optionHeld: optionHeld, isTakeActive: takeActive) {
+        if NotesUndoLogic.escapeAborts(keyCode: keyCode, wakeupDown: wakeupDown, isTakeActive: takeActive) {
             DispatchQueue.main.async { self.onCancelTake?() }
             return true   // swallow so Esc never reaches the focused app while a take is being canceled
         }
@@ -344,11 +454,44 @@ final class HotkeyMonitor {
 
     /// The ask-back key step of the tap: true means the key is swallowed (and the action is sent to the flow on
     /// main); false means it passes on to the normal handling untouched. Internal for the trace test.
-    func takeAskBackKey(keyCode: Int64, optionHeld: Bool) -> Bool {
-        guard let action = AskBackKeyRouter.route(keyCode: keyCode, optionHeld: optionHeld,
+    func takeAskBackKey(keyCode: Int64, wakeupDown: Bool) -> Bool {
+        guard !isRegularWakeup(keyCode),
+              let action = AskBackKeyRouter.route(keyCode: keyCode, wakeupDown: wakeupDown,
                                                   cardUp: askCardActive, reviewing: askReviewActive) else { return false }
         DispatchQueue.main.async { self.onAskBackKey?(action) }
         return true
+    }
+
+    private func isRegularWakeup(_ keyCode: Int64) -> Bool {
+        !map.wakeup.isModifier && keyCode == map.wakeup.code
+    }
+
+    private func releaseWakeup() {
+        wakeupHeld = false
+        regularWakeupLatched = false
+        fireWakeup(down: false)
+    }
+
+    /// Whether the CONFIGURED wakeup is down for a key event carrying `flags`: the one modifier of ViddyDictate's
+    /// own key controls. `wakeupHeld` is the tracked state and tells left from right. A modifier wakeup must also
+    /// still show in the event's own flags: its release can be lost (tap timeout, rebinding capture), and a stale
+    /// `wakeupHeld` must not turn a plain Esc into a cancel. A regular-key wakeup has only the tracked state.
+    func wakeupDown(for flags: CGEventFlags) -> Bool {
+        guard wakeupHeld else { return false }
+        guard map.wakeup.isModifier, let family = Self.modifierFamily(deviceMask: map.wakeup.code) else { return true }
+        return flags.contains(family)
+    }
+
+    /// The side-less flag that goes with a `KeyNaming.modifiers` device mask.
+    private static func modifierFamily(deviceMask: Int64) -> CGEventFlags? {
+        switch deviceMask {
+        case 0x40, 0x20:   return .maskAlternate
+        case 0x10, 0x08:   return .maskCommand
+        case 0x2000, 0x01: return .maskControl
+        case 0x04, 0x02:   return .maskShift
+        case 0x800000:     return .maskSecondaryFn
+        default:           return nil
+        }
     }
 
     // BEGIN askvoice-step (the Linux oracle cuts this region out and runs it)
@@ -507,17 +650,29 @@ final class HotkeyMonitor {
     }
 
     private func handleCapture(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        // Captured and waiting for the release: nothing pressed now changes it, and no regular key types.
+        if onClear != nil {
+            if type == .flagsChanged {
+                noteCaptureModifiers(Int64(bitPattern: UInt64(event.flags.rawValue)) & KeyNaming.allModifierBits)
+                return Unmanaged.passUnretained(event)
+            }
+            if type == .keyDown {
+                swallowedByCapture.insert(event.getIntegerValueField(.keyboardEventKeycode))
+                return nil
+            }
+            return Unmanaged.passUnretained(event)   // a key-up of a press the app already has
+        }
         if type == .flagsChanged {
             let bits = Int64(bitPattern: UInt64(event.flags.rawValue)) & KeyNaming.allModifierBits
             let newlySet = bits & ~currentModifierBits
-            currentModifierBits = bits
+            noteCaptureModifiers(bits)
             // Shift is DEFERRED, every other modifier commits on the spot. Shift is the one modifier that is
             // also a chord QUALIFIER (Option+Shift+N), so committing it the instant it goes down would make a
             // shift-qualified binding uncapturable — the user could never get past pressing Shift. Instead we
             // remember it and wait: a following keyDown becomes ⇧key; releasing Shift on its own (bits back to
             // no shift with no key pressed) commits Shift itself, so binding a bare Shift chord still works.
             let newShift = newlySet & Self.shiftMasks
-            if newShift != 0 {
+            if pendingShiftMask == nil, newShift != 0 {
                 pendingShiftMask = KeyNaming.modifiers.first { ($0.mask & newShift) != 0 }?.mask
                 return Unmanaged.passUnretained(event)
             }
@@ -526,22 +681,21 @@ final class HotkeyMonitor {
                 finishCapture(with: .modifier(mask: pending, label: KeyNaming.modifierLabel(forMask: pending)))
                 return Unmanaged.passUnretained(event)
             }
-            for (mask, label) in KeyNaming.modifiers where (newlySet & mask) != 0 {
+            // A held Shift was the first press: only a regular key joins it.
+            for (mask, label) in KeyNaming.modifiers where pendingShiftMask == nil && (newlySet & mask) != 0 {
                 let spec = KeySpec.modifier(mask: mask, label: label)
                 finishCapture(with: spec)
                 break
             }
             return Unmanaged.passUnretained(event)   // modifiers don't type — safe to pass through
         }
-        if type == .keyUp {
-            return nil   // swallow stray key-ups during capture
-        }
+        // A key-up reaching here is of a press the app already has (the capture's own are taken in `handle`): it
+        // passes, also when the gate armed before the tap got it.
         if type == .keyDown {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            swallowedByCapture.insert(keyCode)
             if keyCode == escapeKeyCode {
-                let cancel = onCaptureCancelled
-                cancelCapture()
-                DispatchQueue.main.async { cancel?() }
+                abandonCapture()
                 return nil
             }
             let shift = pendingShiftMask != nil || event.flags.contains(.maskShift)
@@ -555,10 +709,25 @@ final class HotkeyMonitor {
         return Unmanaged.passUnretained(event)
     }
 
+    private func noteCaptureModifiers(_ bits: Int64) {
+        modifiersFromCapture = (modifiersFromCapture | (bits & ~currentModifierBits)) & bits
+        currentModifierBits = bits
+    }
+
+    private func abandonCapture() {
+        let cancel = onCaptureCancelled
+        cancelCapture()
+        DispatchQueue.main.async { cancel?() }
+    }
+
+    /// The first press is the capture. It is reported, and so can be applied, only once everything is up.
     private func finishCapture(with spec: KeySpec) {
         let cb = onKeyCaptured
-        cancelCapture()
-        DispatchQueue.main.async { cb?(spec) }
+        pendingShiftMask = nil
+        holdUntilClear { [unowned self] in
+            cancelCapture()
+            cb?(spec)
+        }
     }
 
     /// Dispatch a chord command to the single sink (on the main thread, as the rest of the tap does).
