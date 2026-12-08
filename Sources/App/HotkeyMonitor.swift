@@ -297,6 +297,9 @@ final class HotkeyMonitor {
 
         let own = SyntheticKeystroke.isOwn(event)
         let code = event.getIntegerValueField(.keyboardEventKeycode)
+        // A captured modifier is forgotten once any key event shows it up: its own release may have been lost.
+        // Our own events carry the flags we gave them, not the keyboard's.
+        if !own { modifiersFromCapture &= Int64(bitPattern: event.flags.rawValue) }
         if !own, type == .keyUp, swallowedByCapture.remove(code) != nil { return nil }
         if !own, type == .keyDown, swallowedByCapture.contains(code) {
             if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
@@ -339,7 +342,6 @@ final class HotkeyMonitor {
         let bits = Int64(bitPattern: UInt64(event.flags.rawValue)) & KeyNaming.allModifierBits
         let newlySet = bits & ~currentModifierBits
         defer { currentModifierBits = bits }
-        modifiersFromCapture &= bits
 
         let w = map.wakeup
         // Wakeup held-state when the wakeup is a modifier.

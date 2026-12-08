@@ -286,6 +286,7 @@ enum SyntheticKeySelfTest {
         captureKeyRows(reporter)
         judgeRound4Rows(reporter)
         judgeRound5Rows(reporter)
+        judgeRound6Rows(reporter)
         cardKeyWakeupRows(reporter)
 
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
@@ -786,6 +787,72 @@ enum SyntheticKeySelfTest {
         reporter.record("overlap: a cancelled take's held wakeup keeps recording waiting until its release",
             aborted.cancels == 1 && blocked && overlap.log == ["down", "cancel", "up"]
                 && overlap.monitor.captureActive)
+    }
+
+    private static func judgeRound6Rows(_ reporter: SelfTestReporter) {
+        let right: UInt64 = 0x80040
+        let shift = CGEventFlags.maskShift.rawValue | 0x02
+
+        /// Right Option goes down inside a recording, which is then closed.
+        func closedOnRight() -> Rig {
+            let rig = Rig(take: false)
+            rig.capture()
+            send(rig.monitor, .flagsChanged, flags: right)
+            rig.monitor.cancelCapture()
+            return rig
+        }
+
+        // M13: the release is lost with the tap; a later event shows Option up.
+        let evidence: [(String, (HotkeyMonitor) -> Bool)] = [
+            ("a plain key press", { !send($0, .keyDown, code: 6) }),
+            ("a key release", { !send($0, .keyUp, code: 6) }),
+            ("another modifier", { !send($0, .flagsChanged, flags: shift) })]
+        for (name, event) in evidence {
+            let rig = closedOnRight()
+            send(rig.monitor, .tapDisabledByTimeout)
+            keyboard.flags = 0
+            let passed = event(rig.monitor)
+            rig.monitor.takeActive = true
+            send(rig.monitor, .flagsChanged, flags: right)
+            let esc = rig.esc(right)
+            send(rig.monitor, .flagsChanged)
+            reporter.record("M13: after a lost release, \(name) showing Option up lets the next press work",
+                passed && esc.swallowed && esc.cancels == 1 && rig.log == ["down", "cancel", "up"])
+        }
+
+        // S14: still held across one timeout, the press stays forgotten.
+        let held = closedOnRight()
+        send(held.monitor, .tapDisabledByTimeout)
+        send(held.monitor, .keyDown, code: 6, flags: right)
+        send(held.monitor, .keyUp, code: 6, flags: right)
+        send(held.monitor, .flagsChanged, flags: right | shift)
+        send(held.monitor, .flagsChanged, flags: right)
+        send(held.monitor, .flagsChanged)
+        reporter.record("S14: a captured Option still held through a tap timeout sends no wakeup", held.log.isEmpty)
+
+        // Our own keystroke carries only the flags we gave it.
+        let own = closedOnRight()
+        let paste = SyntheticKeystroke.make(virtualKey: 9, keyDown: true, flags: .maskCommand)!
+        _ = own.monitor.selfTestHandle(type: .keyDown, event: paste)
+        send(own.monitor, .flagsChanged, flags: right | shift)
+        send(own.monitor, .flagsChanged)
+        reporter.record("M13: our own keystroke is no evidence that a held Option is up", own.log.isEmpty)
+
+        // S13: AppKit does not run headless, so this reads the sources.
+        let app = URL(fileURLWithPath: #file).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App")
+        func body(_ file: String, _ signature: String) -> String {
+            let text = (try? String(contentsOf: app.appendingPathComponent(file), encoding: .utf8)) ?? ""
+            guard let start = text.range(of: signature),
+                  let end = text.range(of: "\n    }\n", range: start.upperBound..<text.endIndex) else { return "" }
+            return String(text[start.upperBound..<end.lowerBound])
+        }
+        let window = "SettingsWindow.swift", view = "HotkeysSettingsView.swift"
+        reporter.record("S13: closing Settings ends the recording and removes its click-away monitor",
+            body(window, "func windowWillClose(").contains("hotkeysView?.endCapture()")
+                && body(window, "func buildHotkeysContent()").contains("hotkeysView = v")
+                && body(view, "func endCapture()").contains("cancelActiveCapture()")
+                && body(view, "func cancelActiveCapture()").contains("stopWatchingForClickAway()"))
     }
 
     /// The first press is the capture, and it applies only once everything is up.

@@ -510,6 +510,11 @@ final class HotkeysSettingsView: NSView {
         }, { [weak self] in self?.clearStatus() }, restore)
     }
 
+    /// The window is closing: a recording or a waiting key box ends, and so does its click-away monitor.
+    func endCapture() {
+        if capturing { cancelActiveCapture() }
+    }
+
     private func cancelActiveCapture() {
         capturing = false
         stopWatchingForClickAway()

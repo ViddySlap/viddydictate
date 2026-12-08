@@ -62,6 +62,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private weak var stickySkillsView: StickySkillsSettingsView?
     private weak var speechView: WhisperSpeechSettingsView?
     private weak var setupView: SetupSettingsView?
+    private weak var hotkeysView: HotkeysSettingsView?
     /// One flow for getting a provider connected (Public V1 spec W4, item P9), shared by the Setup tab's
     /// per-provider sign-in buttons - both of them, since L4 moved Codex's here - and the Hotkeys tab's
     /// inline rescue (D6). The first-run window owns a second presenter only because it outlives no window
@@ -157,6 +158,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // The wait sheet dies with its host window, so the poll behind it has to stop too rather than keep
         // spawning a status check every two seconds for the rest of its 15-minute bound.
         ClaudeConnectionController.shared.cancelSignIn()
+        hotkeysView?.endCapture()
         onCancelHotkeyCapture?()   // never leave the tap armed for capture after the window closes
     }
 
@@ -242,6 +244,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         v.whenKeysClear = { [weak self] onWait, onCancel, run in self?.onWhenHotkeysClear?(onWait, onCancel, run) }
         v.cancelCapture = { [weak self] in self?.onCancelHotkeyCapture?() }
         v.onChanged = { [weak self] in self?.onHotkeysChanged?() }
+        hotkeysView = v
         return HotkeysTabView(hotkeys: v, routing: buildModelsPowerContent())
     }
 
