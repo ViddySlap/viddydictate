@@ -285,6 +285,7 @@ enum SyntheticKeySelfTest {
         captureGateRows(reporter)
         captureKeyRows(reporter)
         judgeRound4Rows(reporter)
+        judgeRound5Rows(reporter)
         cardKeyWakeupRows(reporter)
 
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
@@ -578,21 +579,6 @@ enum SyntheticKeySelfTest {
         drain()
         reporter.record("gate: a release the tap never got still arms it", lost.monitor.captureActive)
 
-        for (name, card) in [("a take", false), ("an ask card", true)] {
-            let rig = Rig(take: !card)
-            rig.monitor.askCardActive = card
-            var actions = 0
-            rig.monitor.onAskBackKey = { _ in actions += 1 }
-            rig.capture()
-            let esc = rig.esc(0)
-            rig.monitor.takeActive = false
-            rig.monitor.askCardActive = false
-            drain()
-            reporter.record("gate: Esc while waiting on \(name) cancels the recording and does nothing else",
-                esc.swallowed && esc.cancels == 0 && actions == 0 && rig.captureCancels == 1
-                    && !rig.monitor.captureActive)
-        }
-
         let during = Rig()
         during.capture()
         send(during.monitor, .flagsChanged, flags: right)
@@ -618,11 +604,188 @@ enum SyntheticKeySelfTest {
         let released = ran == 2
         restore.monitor.takeActive = true
         ask()
-        restore.esc(0)
+        restore.monitor.cancelCapture()   // closing the window
         restore.monitor.takeActive = false
         drain()
-        reporter.record("gate: a restore runs at once when clear, waits out a held key, and Esc drops it",
-            atOnce && held && released && ran == 2 && dropped == 1)
+        reporter.record("gate: a restore runs at once when clear, waits out a held key, and a cancel drops it",
+            atOnce && held && released && ran == 2 && dropped == 0)
+    }
+
+    /// Judge round 5: a wait only watches, and a press that began inside a capture ends inside it.
+    private static func judgeRound5Rows(_ reporter: SelfTestReporter) {
+        let right: UInt64 = 0x80040, left: UInt64 = 0x80020
+        let shift = CGEventFlags.maskShift.rawValue | 0x04
+
+        // M10, M11: Esc while a restore or a recording waits goes where it goes with nothing asked.
+        let owners: [(String, UInt64, (HotkeyMonitor) -> Void, Bool, [String])] = [
+            ("left Option on a take", left, { $0.takeActive = true }, false, []),
+            ("a take", 0, { $0.takeActive = true }, false, []),
+            ("an ask card", 0, { $0.askCardActive = true }, true, ["esc"]),
+            ("a review", 0, { $0.askReviewActive = true }, true, ["skipReview"]),
+            ("an A/B pick", 0, { $0.takeActive = true; $0.abPickerActive = true }, true, ["pickerCancel"])]
+        for (index, kind) in ["restore", "recording"].enumerated() {
+            for (name, flags, block, taken, expected) in owners {
+                let rig = Rig(take: false)
+                var actions: [String] = [], restored = 0, dropped = 0
+                rig.monitor.onAskBackKey = { actions.append(String(describing: $0)) }
+                rig.monitor.onABCancel = { actions.append("pickerCancel") }
+                block(rig.monitor)
+                if flags != 0 { send(rig.monitor, .flagsChanged, flags: flags) }
+                if index == 0 {
+                    rig.monitor.whenClear(onWaiting: {}, onCancel: { dropped += 1 }) { restored += 1 }
+                } else {
+                    rig.capture()
+                }
+                let down = send(rig.monitor, .keyDown, code: 53, flags: flags)
+                let up = send(rig.monitor, .keyUp, code: 53, flags: flags)
+                let routed = down == taken && !up && actions == expected && !rig.log.contains("cancel")
+                if flags != 0 { send(rig.monitor, .flagsChanged) }
+                rig.monitor.takeActive = false
+                rig.monitor.askCardActive = false
+                rig.monitor.askReviewActive = false
+                rig.monitor.abPickerActive = false
+                drain()
+                let stillAsked = index == 0 ? restored == 1 && dropped == 0
+                                            : rig.monitor.captureActive && rig.captureCancels == 0
+                reporter.record("M1\(index): a waiting \(kind) leaves Esc to \(name), and keeps waiting",
+                    routed && stillAsked)
+            }
+        }
+
+        // M12: Settings closes while a press that began inside the recording is still down.
+        let modifier = Rig(take: false)
+        modifier.capture(into: true)
+        send(modifier.monitor, .flagsChanged, flags: right)
+        modifier.monitor.cancelCapture()
+        send(modifier.monitor, .flagsChanged, flags: right | shift)
+        send(modifier.monitor, .flagsChanged, flags: right)
+        let heldEsc = modifier.esc(right)
+        send(modifier.monitor, .flagsChanged)
+        let quiet = modifier.log.isEmpty && !heldEsc.swallowed
+        send(modifier.monitor, .flagsChanged, flags: right)
+        send(modifier.monitor, .flagsChanged)
+        reporter.record("M12: closing mid-press on right Option sends no wakeup for it, and the next press is normal",
+            quiet && modifier.log == ["down", "up"] && modifier.captured.isEmpty)
+
+        let joined = Rig(take: false)
+        joined.capture()
+        send(joined.monitor, .flagsChanged, flags: shift)
+        send(joined.monitor, .keyDown, code: 40, flags: shift)
+        send(joined.monitor, .flagsChanged, flags: shift | right)      // joins after the capture
+        joined.monitor.cancelCapture()
+        send(joined.monitor, .flagsChanged, flags: right)
+        let joinedUp = send(joined.monitor, .keyUp, code: 40, flags: right)
+        send(joined.monitor, .flagsChanged)
+        reporter.record("M12: closing mid-press covers a modifier that joined the captured key",
+            joinedUp && joined.log.isEmpty)
+
+        let escape = Rig(take: false)
+        escape.capture()
+        let escDown = send(escape.monitor, .keyDown, code: 53)
+        let escUp = send(escape.monitor, .keyUp, code: 53)
+        let plain = Rig(wakeup: .regular(keyCode: 42, label: "\\"), take: false)
+        plain.capture()
+        send(plain.monitor, .keyDown, code: 42)
+        plain.monitor.cancelCapture()
+        let plainUp = send(plain.monitor, .keyUp, code: 42)
+        let nextUp = send(plain.monitor, .keyDown, code: 6) || send(plain.monitor, .keyUp, code: 6)
+        reporter.record("M12: a plain key taken by a cancelled recording keeps its key-up, and only its own",
+            escDown && escUp && plainUp && !nextUp && plain.log.isEmpty)
+
+        let lost = Rig(take: false)
+        lost.capture()
+        send(lost.monitor, .flagsChanged, flags: right)
+        lost.monitor.cancelCapture()
+        send(lost.monitor, .tapDisabledByTimeout)
+        keyboard.flags = 0
+        send(lost.monitor, .tapDisabledByTimeout)
+        send(lost.monitor, .flagsChanged, flags: right)
+        send(lost.monitor, .flagsChanged)
+        reporter.record("M12: a captured modifier whose release was lost does not eat the next press",
+            lost.log == ["down", "up"])
+
+        // S8: one wait, two requests.
+        let replaced = Rig()
+        var obsolete = 0
+        replaced.monitor.whenClear(onWaiting: {}, onCancel: {}) { obsolete += 1 }
+        replaced.capture(into: true)
+        replaced.monitor.takeActive = false
+        drain()
+        send(replaced.monitor, .keyDown, code: 40)
+        send(replaced.monitor, .keyUp, code: 40)
+        reporter.record("replacement: a later recording replaces a waiting restore",
+            obsolete == 0 && replaced.captured.map { $0.code } == [40])
+
+        let overtaken = Rig()
+        var later = 0
+        overtaken.capture(into: true)
+        overtaken.monitor.whenClear(onWaiting: {}, onCancel: {}) { later += 1 }
+        overtaken.monitor.takeActive = false
+        drain()
+        reporter.record("replacement: a later restore replaces a waiting recording",
+            later == 1 && !overtaken.monitor.captureActive)
+
+        // S11: two restores in one wait.
+        let two = Rig()
+        var restored: [String] = []
+        for binding in ["wakeup", "cleanupToggle"] {
+            two.monitor.whenClear(onWaiting: {}, onCancel: {}) { restored.append(binding) }
+        }
+        let none = restored.isEmpty
+        two.monitor.takeActive = false
+        drain()
+        two.monitor.whenClear(onWaiting: {}, onCancel: {}) { restored.append("history") }
+        reporter.record("restores: two asked during one wait both apply, once each and in order",
+            none && restored == ["wakeup", "cleanupToggle", "history"])
+
+        // S9: the gate sees the release before the tap does.
+        let early = Rig(take: false)
+        let appDown = !send(early.monitor, .keyDown, code: 6)
+        early.capture(into: true)
+        keyboard.keys = []
+        drain()
+        let armed = early.monitor.captureActive
+        let appUp = !send(early.monitor, .keyUp, code: 6)
+        send(early.monitor, .keyDown, code: 40)
+        send(early.monitor, .keyUp, code: 40)
+        reporter.record("early-arm: the app gets both edges of its key, and the next press is recorded",
+            appDown && armed && appUp && early.captured.map { $0.code } == [40])
+
+        let owed = Rig(wakeup: .regular(keyCode: 42, label: "\\"), take: false)
+        let wakeTaken = send(owed.monitor, .keyDown, code: 42)
+        owed.capture()
+        keyboard.keys = []
+        drain()
+        let wakeUpTaken = send(owed.monitor, .keyUp, code: 42)
+        reporter.record("early-arm: a swallowed wakeup press keeps its key-up swallowed",
+            wakeTaken && wakeUpTaken && owed.log == ["down", "up"])
+
+        let voice = Rig(take: false)
+        voice.monitor.askCardActive = true
+        let slashTaken = send(voice.monitor, .keyDown, code: 44)
+        voice.monitor.askCardActive = false
+        voice.capture()
+        keyboard.keys = []
+        drain()
+        let slashUpTaken = send(voice.monitor, .keyUp, code: 44)
+        reporter.record("early-arm: a swallowed `/` press keeps its key-up swallowed",
+            slashTaken && slashUpTaken && voice.monitor.captureActive)
+
+        // S10: one cancelled take, its wakeup still down, through the request, the next binding and the release.
+        let overlap = Rig()
+        send(overlap.monitor, .flagsChanged, flags: right)
+        let aborted = overlap.esc(right)
+        overlap.monitor.takeActive = false
+        overlap.capture(into: true)
+        drain()
+        send(overlap.monitor, .flagsChanged, flags: right | shift)
+        send(overlap.monitor, .flagsChanged, flags: right)
+        let blocked = overlap.waiting == [true] && !overlap.monitor.captureActive && overlap.captured.isEmpty
+            && overlap.log == ["down", "cancel"]
+        send(overlap.monitor, .flagsChanged)
+        reporter.record("overlap: a cancelled take's held wakeup keeps recording waiting until its release",
+            aborted.cancels == 1 && blocked && overlap.log == ["down", "cancel", "up"]
+                && overlap.monitor.captureActive)
     }
 
     /// The first press is the capture, and it applies only once everything is up.

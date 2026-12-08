@@ -28,7 +28,7 @@ final class HotkeysSettingsView: NSView {
     /// Run a restore once no key is down and no take is running: (onWaiting, onCancel, restore), wired to
     /// `HotkeyMonitor.whenClear`.
     var whenKeysClear: ((@escaping () -> Void, @escaping () -> Void, @escaping () -> Void) -> Void)?
-    /// Cancel an in-flight capture (the view closed / a second click).
+    /// Cancel an in-flight capture (the view closed / a second click / a click elsewhere).
     var cancelCapture: (() -> Void)?
     /// Fired after any persisted change so the controller can reload the live tap (map + custom chords).
     var onChanged: (() -> Void)?
@@ -45,6 +45,8 @@ final class HotkeysSettingsView: NSView {
     private let stickySkillStore: StickySkillStore
     private var capturing = false
     private weak var capturingButton: KeycapButton?
+    /// Watches for a click away from the recording keycap; installed only while one records or waits.
+    private var clickAwayMonitor: Any?
     private var statusLabel: NSTextField!
     private var statusTimer: Timer?
 
@@ -336,8 +338,13 @@ final class HotkeysSettingsView: NSView {
 
     @objc private func keycapClicked(_ sender: KeycapButton) {
         guard let owner = sender.owner else { return }
-        if capturing { return }
+        if capturing {
+            let again = sender === capturingButton
+            cancelActiveCapture()
+            if again { return }
+        }
         capturing = true
+        watchForClickAway()
         capturingButton = sender
         sender.setCapturing(true)
         clearStatus()
@@ -350,8 +357,28 @@ final class HotkeysSettingsView: NSView {
         })
     }
 
+    private func watchForClickAway() {
+        stopWatchingForClickAway()
+        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+            [weak self] event in
+            if let self, self.capturing, !self.isOnCapturingButton(event) { self.cancelActiveCapture() }
+            return event
+        }
+    }
+
+    private func stopWatchingForClickAway() {
+        if let monitor = clickAwayMonitor { NSEvent.removeMonitor(monitor) }
+        clickAwayMonitor = nil
+    }
+
+    private func isOnCapturingButton(_ event: NSEvent) -> Bool {
+        guard let button = capturingButton, event.window === button.window else { return false }
+        return button.bounds.contains(button.convert(event.locationInWindow, from: nil))
+    }
+
     private func handleCaptured(_ spec: KeySpec, owner: HotkeyOwner, button: KeycapButton) {
         capturing = false
+        stopWatchingForClickAway()
         button.setCapturing(false)
         if let other = HotkeyConflicts.owner(of: spec, in: map, custom: visibleCustomModes,
                                              excluding: owner) {
@@ -371,6 +398,7 @@ final class HotkeysSettingsView: NSView {
 
     private func handleCancelled(owner: HotkeyOwner, button: KeycapButton) {
         capturing = false
+        stopWatchingForClickAway()
         button.setCapturing(false)
         button.setKeyLabel(currentLabel(owner))
     }
@@ -484,8 +512,10 @@ final class HotkeysSettingsView: NSView {
 
     private func cancelActiveCapture() {
         capturing = false
+        stopWatchingForClickAway()
         cancelCapture?()
         capturingButton?.setCapturing(false)
+        if let button = capturingButton, let owner = button.owner { button.setKeyLabel(currentLabel(owner)) }
     }
 
     // MARK: - helpers
