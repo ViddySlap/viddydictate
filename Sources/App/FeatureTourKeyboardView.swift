@@ -30,7 +30,7 @@ struct KeyboardPaint: Equatable {
     var holdLit: [KeyPlace] = []
     var tapLit: [KeyPlace] = []
     var arrows: [Arrow] = []
-    /// "talk…" beside the held key's HOLD.
+    /// "talk…" under the keyboard, at the held key.
     var talk = false
 }
 
@@ -179,6 +179,9 @@ enum FeatureTourKeyboard {
 
     /// Each cap's rect, origin at the top left (the view is flipped).
     static func keyRects(unit: CGFloat) -> [KeyPlace: CGRect] {
+        #if SELFTEST
+        layouts += 1
+        #endif
         let gap = gapUnits * unit
         var rects: [KeyPlace: CGRect] = [:]
         var y = topMarginUnits * unit
@@ -206,17 +209,21 @@ enum FeatureTourKeyboard {
         return rects
     }
 
+    #if SELFTEST
+    /// How often the caps have been laid out, for the render gate.
+    static var layouts = 0
+    #endif
+
     // MARK: - Text
 
     /// Clear space a legend keeps from each side of its cap.
     static let legendPadding: CGFloat = 1.5
 
-    static func legendSize(_ place: KeyPlace, unit: CGFloat) -> CGFloat {
-        let height = keyRects(unit: unit)[place]?.height ?? unit
-        return min(unit * (legend(place).count > 2 ? 8.5 : 10.5) / 34 * 1.15, height * 0.8)
+    static func legendSize(_ place: KeyPlace, unit: CGFloat, capHeight: CGFloat) -> CGFloat {
+        min(unit * (legend(place).count > 2 ? 8.5 : 10.5) / 34 * 1.15, capHeight * 0.8)
     }
 
-    /// One arrow's word as it is written under its cap.
+    /// One word as it is written on the drawing.
     struct Caption: Equatable {
         let word: KeyboardPaint.Arrow.Word
         let text: String
@@ -224,19 +231,32 @@ enum FeatureTourKeyboard {
         let size: CGFloat
     }
 
-    /// The talking frame's "talk…" goes with HOLD, never on a key of its own. A caption too wide to centre under a
-    /// cap at the drawing's edge is moved in far enough to show whole.
+    /// Each arrow's word goes under its cap. "talk…" is never written on a key: it goes under the bottom row, at the
+    /// held cap, sharing HOLD's line when that cap is on the bottom row. Only text saying "talk…" is moved in from an
+    /// edge, far enough to show whole.
     static func captions(_ paint: KeyboardPaint, unit: CGFloat) -> [Caption] {
         let rects = keyRects(unit: unit)
         let width = size(unit: unit).width
-        return paint.arrows.compactMap { arrow in
-            guard let rect = rects[arrow.place] else { return nil }
-            let talks = paint.talk && arrow.word == .hold
-            let text = talks ? "\(arrow.word.rawValue) \u{00B7} talk\u{2026}" : arrow.word.rawValue
-            let size = unit * 0.35
+        let boardBottom = rects.values.map(\.maxY).max() ?? 0
+        let size = unit * 0.35
+        func written(_ word: KeyboardPaint.Arrow.Word, _ text: String, x: CGFloat, under y: CGFloat) -> Caption {
+            Caption(word: word, text: text, centre: CGPoint(x: x, y: y + unit * 0.25), size: size)
+        }
+        func inside(_ x: CGFloat, _ text: String) -> CGFloat {
             let half = textWidth(text, size: size) / 2
-            let x = min(max(rect.midX, half), width - half)
-            return Caption(word: arrow.word, text: text, centre: CGPoint(x: x, y: rect.maxY + unit * 0.25), size: size)
+            return min(max(x, half), width - half)
+        }
+        return paint.arrows.flatMap { arrow -> [Caption] in
+            guard let rect = rects[arrow.place] else { return [] }
+            let word = arrow.word.rawValue
+            let bare = written(arrow.word, word, x: rect.midX, under: rect.maxY)
+            guard paint.talk, arrow.word == .hold else { return [bare] }
+            let talk = "talk\u{2026}"
+            if rect.maxY > boardBottom - 0.001 {
+                let both = "\(word) \u{00B7} \(talk)"
+                return [written(arrow.word, both, x: inside(rect.midX, both), under: boardBottom)]
+            }
+            return [bare, written(arrow.word, talk, x: inside(rect.midX, talk), under: boardBottom)]
         }
     }
 }
@@ -248,6 +268,10 @@ final class FeatureTourKeyboardView: NSView {
     var item: ChordItem? { didSet { needsDisplay = true } }
     var phase: FeatureTourKeyboard.Phase { didSet { needsDisplay = true } }
     let unit: CGFloat
+    #if SELFTEST
+    /// Told each string the view writes and the box it takes, for the render gate.
+    var onWrite: ((String, NSRect) -> Void)?
+    #endif
 
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { FeatureTourKeyboard.size(unit: unit) }
@@ -281,7 +305,7 @@ final class FeatureTourKeyboardView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let paint = item.map { FeatureTourKeyboard.paint(item: $0, phase: phase) } ?? KeyboardPaint()
         let rects = FeatureTourKeyboard.keyRects(unit: unit)
-        // Every cap first, then arrows and words, which lie over the neighbouring rows.
+        // Every cap first, then arrows and words, which can lie over the neighbouring rows.
         for place in KeyPlace.allCases {
             guard let rect = rects[place] else { continue }
             drawCap(place, in: rect, paint: paint)
@@ -320,7 +344,7 @@ final class FeatureTourKeyboardView: NSView {
         let legend = FeatureTourKeyboard.legend(place)
         guard !legend.isEmpty else { return }
         draw(legend, centredAt: NSPoint(x: rect.midX, y: rect.midY),
-             size: FeatureTourKeyboard.legendSize(place, unit: unit),
+             size: FeatureTourKeyboard.legendSize(place, unit: unit, capHeight: rect.height),
              color: tapped || held ? Colour.litLegend : Colour.legend)
     }
 
@@ -360,13 +384,19 @@ final class FeatureTourKeyboardView: NSView {
     private func draw(_ text: String, centredAt point: NSPoint, size: CGFloat, color: NSColor) {
         let string = Self.lettering(text, size: size, color: color)
         let fitted = string.size()
-        string.draw(at: NSPoint(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2))
+        let origin = NSPoint(x: point.x - fitted.width / 2, y: point.y - fitted.height / 2)
+        string.draw(at: origin)
+        #if SELFTEST
+        onWrite?(text, NSRect(origin: origin, size: fitted))
+        #endif
     }
 }
 
 extension FeatureTourKeyboard {
-    /// How wide `text` comes out in the keyboard's lettering.
-    static func textWidth(_ text: String, size: CGFloat) -> CGFloat {
-        FeatureTourKeyboardView.lettering(text, size: size, color: .black).size().width
+    /// The box `text` takes in the keyboard's lettering.
+    static func textSize(_ text: String, size: CGFloat) -> CGSize {
+        FeatureTourKeyboardView.lettering(text, size: size, color: .black).size()
     }
+
+    static func textWidth(_ text: String, size: CGFloat) -> CGFloat { textSize(text, size: size).width }
 }

@@ -143,6 +143,8 @@ enum FeatureTourRenderCases {
         }
         print("--- the keyboard's playback, through the controller ---")
         playbackRows()
+        print("--- what the keyboard writes, as it draws ---")
+        keyboardWritingRows()
         print("--- negative controls ---")
         negativeControls()
 
@@ -628,6 +630,82 @@ enum FeatureTourRenderCases {
             let swapped = keyboardProblems(keyboard, in: view, letGo: false)
             check("negative control: Space painted where K belongs fails the pixel check as the wrong cap",
                   FeatureTourKeyboardPixelCheck.isSwapVerdict(swapped), swapped.joined(separator: "; "))
+        }
+    }
+
+    // MARK: - what the keyboard writes
+
+    private typealias Written = (text: String, box: CGRect)
+
+    /// Every string one redraw of the keyboard writes.
+    private static func written(_ item: ChordItem, _ phase: FeatureTourKeyboard.Phase, unit: CGFloat) -> [Written] {
+        let view = FeatureTourKeyboardView(item: item, phase: phase, unit: unit)
+        var all: [Written] = []
+        view.onWrite = { all.append(($0, $1)) }
+        // `cacheDisplay` alone, so the record is of exactly one redraw.
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+        }
+        return all
+    }
+
+    private static func keyboardWritingRows() {
+        func chord(_ holds: [KeyPlace], tap: KeyPlace?, talk: Bool) -> ChordItem {
+            ChordItem(id: "row", label: "", holds: holds, tap: tap, talk: talk, caption: "", drawable: true)
+        }
+        func centred(_ box: CGRect, _ x: CGFloat, _ y: CGFloat) -> Bool {
+            abs(box.midX - x) < 0.01 && abs(box.midY - y) < 0.01
+        }
+        let twoHolds = chord([.rightOption, .leftShift], tap: .h, talk: false)
+        for unit in [FeatureTourKeyboard.unit, FeatureTourKeyboard.smallUnit] {
+            let rects = FeatureTourKeyboard.keyRects(unit: unit)
+            let bounds = CGRect(origin: .zero, size: FeatureTourKeyboard.size(unit: unit))
+            let at = "at \(Int(unit)) pt"
+
+            FeatureTourKeyboard.layouts = 0
+            let frame = written(twoHolds, .tap, unit: unit)
+            let layouts = FeatureTourKeyboard.layouts
+            check("a redraw does not lay the keyboard out again for each legend \(at)",
+                  !frame.isEmpty && layouts <= 2, "\(layouts) layouts")
+
+            let unfit = KeyPlace.allCases.compactMap { place -> String? in
+                let legend = FeatureTourKeyboard.legend(place)
+                guard !legend.isEmpty, let cap = rects[place] else { return nil }
+                guard let drawn = frame.first(where: { $0.text == legend && centred($0.box, cap.midX, cap.midY) }) else {
+                    return "\(place.rawValue) not written"
+                }
+                let room = cap.width - 2 * FeatureTourKeyboard.legendPadding
+                return drawn.box.width <= room ? nil : "\(place.rawValue) \(drawn.box.width) in \(room)"
+            }
+            check("every legend is written on its cap, fitting with padding, as drawn \(at)", unfit.isEmpty,
+                  unfit.joined(separator: ", "))
+
+            let phases: [(FeatureTourKeyboard.Phase, [(String, KeyPlace)])] = [
+                (.hold, [("HOLD", .rightOption), ("HOLD", .leftShift)]),
+                (.tap, [("HOLD", .rightOption), ("HOLD", .leftShift), ("TAP", .h)]),
+                (.letGo, [("UP", .rightOption), ("UP", .leftShift)]),
+            ]
+            for (phase, expected) in phases {
+                let words = written(twoHolds, phase, unit: unit).filter {
+                    ["HOLD", "TAP", "UP"].contains($0.text) || $0.text.contains("talk")
+                }
+                let placed = words.count == expected.count && zip(words, expected).allSatisfy { drawn, wanted in
+                    guard let cap = rects[wanted.1] else { return false }
+                    return drawn.text == wanted.0 && centred(drawn.box, cap.midX, cap.maxY + unit * 0.25)
+                }
+                check("a chord that does not talk writes each word under its arrow, \(phase) \(at)", placed,
+                      words.map { "\($0.text) \($0.box)" }.joined(separator: " | "))
+            }
+
+            let wrong = KeyPlace.allCases.filter { place in
+                let talking = written(chord([place], tap: nil, talk: true), .tap, unit: unit)
+                    .filter { $0.text.contains("talk") }
+                return talking.count != 1 || !talking.allSatisfy { drawn in
+                    bounds.contains(drawn.box) && !rects.values.contains { $0.intersects(drawn.box) }
+                }
+            }
+            check("whichever cap is held, talk\u{2026} is drawn once, in the view and on no cap \(at)", wrong.isEmpty,
+                  wrong.map(\.rawValue).joined(separator: ","))
         }
     }
 

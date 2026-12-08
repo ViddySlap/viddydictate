@@ -22,6 +22,7 @@ enum FeatureTourKeyboardSelfTest {
         checkCapNamedWakeups(r)
         checkMaskCodeTwins(r)
         checkTalkCaption(r)
+        checkTalkUnderEveryWakeup(r)
         checkLegendFit(r)
     }
 
@@ -594,7 +595,8 @@ enum FeatureTourKeyboardSelfTest {
             // A held cap at either edge still shows the whole caption.
             let outside = [KeyPlace.grave, .esc, .delete, .rightArrow].filter { place in
                 let paint = KeyboardPaint(arrows: [Arrow(word: .hold, place: place)], talk: true)
-                return !K.captions(paint, unit: unit).allSatisfy {
+                let captions = K.captions(paint, unit: unit)
+                return captions.filter { $0.text.contains("talk\u{2026}") }.count != 1 || !captions.allSatisfy {
                     let half = K.textWidth($0.text, size: $0.size) / 2
                     return $0.centre.x - half >= -0.001 && $0.centre.x + half <= bounds.width + 0.001
                 }
@@ -615,6 +617,50 @@ enum FeatureTourKeyboardSelfTest {
                  said == [["HOLD", "HOLD"], ["HOLD", "HOLD", "TAP"], ["UP", "UP"], [], ["HOLD"], ["UP"]], "\(said)")
     }
 
+    private static func checkTalkUnderEveryWakeup(_ r: SelfTestReporter) {
+        let wakeups = virtualCodes.map { KeySpec.regular(keyCode: $0.1, label: "") }
+            + KeyNaming.modifiers.map { KeySpec.modifier(mask: $0.mask, label: $0.label) }
+        for unit in [K.unit, K.smallUnit] {
+            let rects = K.keyRects(unit: unit)
+            let bounds = CGRect(origin: .zero, size: K.size(unit: unit))
+            let boardBottom = rects.values.map(\.maxY).max() ?? 0
+            var seen: Set<KeyPlace> = []
+            var onACap: [String] = []
+            var moved: [String] = []
+            for key in wakeups {
+                guard let place = K.place(for: key), let held = rects[place],
+                      let talk = item("wakeup", on: "welcome", map(wakeup: key)), talk.holds == [place] else { continue }
+                seen.insert(place)
+                let captions = K.captions(K.paint(item: talk, phase: .tap), unit: unit)
+                let talking = captions.filter { $0.text.contains("talk\u{2026}") }
+                let boxes = talking.map { caption -> CGRect in
+                    let size = K.textSize(caption.text, size: caption.size)
+                    return CGRect(x: caption.centre.x - size.width / 2, y: caption.centre.y - size.height / 2,
+                                  width: size.width, height: size.height)
+                }
+                if boxes.count != 1 || !boxes.allSatisfy({ box in
+                    bounds.contains(box) && !rects.values.contains { $0.intersects(box) }
+                }) {
+                    onACap.append(place.rawValue)
+                }
+                let low = held.maxY > boardBottom - 0.001
+                let half = talking.first.map { K.textWidth($0.text, size: $0.size) / 2 } ?? 0
+                let underCap = CGPoint(x: held.midX, y: held.maxY + unit * 0.25)
+                if captions.map(\.text) != (low ? ["HOLD \u{00B7} talk\u{2026}"] : ["HOLD", "talk\u{2026}"])
+                    || (!low && captions.first?.centre != underCap)
+                    || talking.first?.centre.x != min(max(held.midX, half), bounds.width - half)
+                    || talking.first?.centre.y != boardBottom + unit * 0.25 {
+                    moved.append(place.rawValue)
+                }
+            }
+            r.record("whichever key is the wakeup, talk\u{2026} is in the view and on no cap at \(Int(unit)) pt",
+                     seen.count == KeyPlace.allCases.count && onACap.isEmpty,
+                     "\(seen.count) caps; wrong: " + onACap.joined(separator: ","))
+            r.record("HOLD stays under its cap and talk\u{2026} sits below the board at that cap, at \(Int(unit)) pt",
+                     seen.count == KeyPlace.allCases.count && moved.isEmpty, moved.joined(separator: ","))
+        }
+    }
+
     // MARK: - Legends fit their caps
 
     private static func checkLegendFit(_ r: SelfTestReporter) {
@@ -623,7 +669,7 @@ enum FeatureTourKeyboardSelfTest {
             let wide = KeyPlace.allCases.compactMap { place -> String? in
                 let legend = K.legend(place)
                 guard !legend.isEmpty, let cap = rects[place] else { return nil }
-                let width = K.textWidth(legend, size: K.legendSize(place, unit: unit))
+                let width = K.textWidth(legend, size: K.legendSize(place, unit: unit, capHeight: cap.height))
                 let room = cap.width - 2 * K.legendPadding
                 return width <= room ? nil : String(format: "%@ %.1f in %.1f", place.rawValue, Double(width), Double(room))
             }
