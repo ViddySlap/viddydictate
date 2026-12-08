@@ -160,11 +160,11 @@ enum SelfTestManifestFlag: String, CaseIterable {
     case ollamaTransformsLive = "--ollama-transforms-live"
     // Ollama lane S7 (G7): the Feature Tour as data. Every built-in hotkey slot taught by some page, chords read
     // from a remapped map, the first-show rule (fresh shows once, an upgrade is marked seen, the menu always opens
-    // it), the copy, page 6, and the practice box's relaunch state. Pure; built-in mutants.
+    // it), the copy, page 8, and the practice box's relaunch state. Pure; built-in mutants.
     case featureTourSelftest = "--feature-tour-selftest"
     // Ollama lane S7 (G8): every tour page rendered offscreen from stubbed facts, non-blank, unclipped, with its
-    // footer and its live rows, plus pages 1 and 6 at the largest UI size; since S7b under both the light and the
-    // dark system appearance, with every label and button title at 4.5:1, the title present, and all 11 dots
+    // footer and its live rows, plus pages 1 and 8 at the largest UI size; since S7b under both the light and the
+    // dark system appearance, with every label and button title at 4.5:1, the title present, and all 13 dots
     // counted in the pixels. GUI tier.
     case featureTourRender = "--feature-tour-render"
     // Ollama lane S7b: the tour as a REAL on-screen window in the test app, every page held so a Mac worker can
