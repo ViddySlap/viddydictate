@@ -179,6 +179,7 @@ enum FeatureTourRenderCases {
         renderPracticeVariants(outDir: outDir)
         print("--- page heights, with and without the keyboard ---")
         assertHeights()
+        assertScaleChoice()
         print("--- the keyboard: Dictation at each phase ---")
         renderPhases(outDir: outDir)
         print("--- the keyboard: Lock rebound to K, in the pixels ---")
@@ -315,7 +316,60 @@ enum FeatureTourRenderCases {
         }
         check("[\(label)] the keys card draws each chord from the map",
               chords == page.commands.map { FeatureTour.chordLabel($0, map: map) }, chords.joined(separator: " "))
+        assertKeysCard(view, page: page, map: map, label: label)
         assertNotClipped(in: view, label: label)
+    }
+
+    /// A default capture's KEYS card: the first chord at its tap frame, and the keyboard, its caption under it and
+    /// the click targets beside them, all inside the card. The identifier, columns and phase are written out here.
+    private static func assertKeysCard(_ view: FeatureTourPageView, page: FeatureTourPage, map: HotkeyMap,
+                                       label: String) {
+        let card = SelfTestRenderCapture.find("feature-tour-keys", in: view)
+        guard !page.commands.isEmpty else {
+            check("[\(label)] has no KEYS card or keyboard, teaching no keys",
+                  card == nil && SelfTestRenderCapture.find(ID.keyboard, in: view) == nil)
+            return
+        }
+        let items = FeatureTour.chordItems(page: page, map: map)
+        guard let card, let first = items.first,
+              let board = SelfTestRenderCapture.find(ID.keyboard, in: card) as? FeatureTourKeyboardView,
+              let caption = SelfTestRenderCapture.label(ID.keyboardCaption, in: card) else {
+            check("[\(label)] the KEYS card holds the keyboard and its caption", false)
+            return
+        }
+        check("[\(label)] the captured keyboard shows the first chord at its tap frame, with its caption",
+              board.item == first && board.phase == .tap && caption.stringValue == first.caption
+                && !view.isPlaybackRunning,
+              "\(board.item?.id ?? "none"):\(board.phase) \"\(caption.stringValue)\"")
+        let texts = SelfTestRenderCapture.allViews(in: card).compactMap { ($0 as? NSTextField)?.stringValue }
+        let absent = items.map(\.label).filter { !texts.contains($0) }
+        check("[\(label)] the card lists every chord's name", absent.isEmpty, absent.joined(separator: ", "))
+
+        let inside = card.bounds.insetBy(dx: -0.5, dy: -0.5)
+        let keys = board.convert(board.bounds, to: card)
+        let words = caption.convert(caption.bounds, to: card)
+        var wrong: [String] = []
+        if !inside.contains(keys) || keys.minX < 13.5 || keys.maxX > 354.5 { wrong.append("keyboard \(keys)") }
+        if !inside.contains(words) || abs(words.minX - 14) > 0.5 || abs(words.width - 340) > 0.5
+            || words.minY < keys.maxY - 0.5 || words.minY > keys.maxY + 1.5 {
+            wrong.append("caption \(words)")
+        }
+        var bottom = keys.minY
+        for item in items {
+            guard let target = SelfTestRenderCapture.find(ID.chordRow(item.id), in: card) as? FeatureTourRowTarget
+            else {
+                wrong.append("no target for \(item.id)")
+                continue
+            }
+            let row = target.convert(target.bounds, to: card)
+            if !inside.contains(row) || abs(row.minX - 366) > 0.5 || abs(row.width - 192) > 0.5
+                || abs(row.minY - bottom) > 0.5 || row.height < 19 {
+                wrong.append("target \(item.id) \(row)")
+            }
+            bottom = row.maxY
+        }
+        check("[\(label)] the keyboard, its caption under it and the click targets are in their places in the card",
+              wrong.isEmpty, wrong.joined(separator: "; "))
     }
 
     /// No text may be shorter or narrower than what it was given. Measured after the layout pass AppKit runs before
@@ -455,7 +509,7 @@ enum FeatureTourRenderCases {
     // MARK: - the chord keyboard
 
     /// Each page's natural height as it was without the keyboard and as it is, Dictation with all three practice
-    /// notes. None may pass 760.
+    /// notes. Neither may pass 760.
     private static func assertHeights() {
         let states: [(String, PermissionsStatus, Bool)] = [
             ("", permissions, false), (" ready", permissions, true),
@@ -476,14 +530,43 @@ enum FeatureTourRenderCases {
                 let without = built(keyboard: false)
                 let with = built(keyboard: true)
                 let scale = with.keyboardUnit.map { "\(Int($0)) pt keys" } ?? "no keyboard"
-                check("[\(page.id)\(suffix)] natural height within \(Int(FeatureTourKeysLayout.pageCap))",
-                      FeatureTourKeysLayout.fits(with.naturalHeight),
-                      "without \(Int(without.naturalHeight.rounded(.up))), with "
-                        + "\(Int(with.naturalHeight.rounded(.up))), \(scale)")
+                check("[\(page.id)\(suffix)] natural height without the keyboard within 760",
+                      without.naturalHeight <= 760, "\(Int(without.naturalHeight.rounded(.up)))")
+                check("[\(page.id)\(suffix)] natural height with the keyboard within 760", with.naturalHeight <= 760,
+                      "\(Int(with.naturalHeight.rounded(.up))), \(scale)")
                 check("[\(page.id)\(suffix)] has a keyboard exactly when it teaches keys",
                       (SelfTestRenderCapture.find(ID.keyboard, in: with) != nil) == !page.commands.isEmpty)
             }
         }
+    }
+
+    /// Built pages a body line apart, from well under 760 to well over: each draws 23 pt keys while it fits with
+    /// them and 19 pt keys only when it does not.
+    private static func assertScaleChoice() {
+        let facts = controller().liveFacts()
+        var wrong: [String] = []
+        var fitting: [CGFloat] = []
+        var over: [CGFloat] = []
+        for lines in 0...30 {
+            let page = FeatureTourPage(id: "scale-\(lines)", title: "Scale", body: Array(repeating: "x", count: lines),
+                                       commands: [.wakeup])
+            let view = FeatureTourPageView(page: page, index: 0, count: 1,
+                                           width: FeatureTourWindowController.contentWidth, minimumHeight: 0,
+                                           facts: facts, playback: .fixed(item: 0, phase: .tap),
+                                           reduceMotion: { false })
+            let full = view.naturalHeightAtFullScale
+            if full <= 760 { fitting.append(full) } else { over.append(full) }
+            let expected: CGFloat = full <= 760 ? 23 : 19
+            let drawn = (SelfTestRenderCapture.find(ID.keyboard, in: view) as? FeatureTourKeyboardView)?.unit
+            if drawn != expected || view.keyboardUnit != expected {
+                wrong.append("\(Int(full)) pt drew \(drawn.map { "\(Int($0))" } ?? "nothing")")
+            }
+        }
+        check("built pages take the small keyboard only when over 760 with the full one", wrong.isEmpty,
+              wrong.joined(separator: "; "))
+        let nearest = (fitting.max() ?? 0, over.min() ?? 0)
+        check("and those pages straddle 760 closely", nearest.0 > 720 && nearest.1 > 760 && nearest.1 < 800,
+              "\(Int(nearest.0)) and \(Int(nearest.1))")
     }
 
     private static func renderPhases(outDir: String) {
@@ -502,8 +585,11 @@ enum FeatureTourRenderCases {
                                          letGo: Bool) -> [String] {
         guard let rep = SelfTestRenderCapture.render(view),
               let pixels = SelfTestRenderCapture.Pixels(rep, of: view) else { return ["no capture"] }
-        func share(_ rect: CGRect, _ tint: FeatureTourKeyboardPixelCheck.Tint) -> Double {
-            guard let b = pixels.bounds(of: rect, in: keyboard) else { return 0 }
+        // Nil when the capture has nothing there: a rect off the keyboard or the page is not an unlit one.
+        func share(_ rect: CGRect, _ tint: FeatureTourKeyboardPixelCheck.Tint) -> Double? {
+            guard !rect.isEmpty, keyboard.bounds.contains(rect),
+                  view.bounds.contains(view.convert(rect, from: keyboard)),
+                  let b = pixels.bounds(of: rect, in: keyboard) else { return nil }
             let wanted = SelfTestRenderCapture.RGB(r: tint.rgb.r, g: tint.rgb.g, b: tint.rgb.b)
             var matching = 0
             for y in b.y0..<b.y1 {
@@ -537,8 +623,8 @@ enum FeatureTourRenderCases {
             keyboard.item = ChordItem(id: item.id, label: item.label, holds: item.holds, tap: .space, talk: item.talk,
                                       caption: item.caption, drawable: item.drawable)
             let swapped = keyboardProblems(keyboard, in: view, letGo: false)
-            check("negative control: Space painted where K belongs fails the pixel check", !swapped.isEmpty,
-                  swapped.joined(separator: "; "))
+            check("negative control: Space painted where K belongs fails the pixel check as the wrong cap",
+                  FeatureTourKeyboardPixelCheck.isSwapVerdict(swapped), swapped.joined(separator: "; "))
         }
     }
 
@@ -555,21 +641,27 @@ enum FeatureTourRenderCases {
 
         func make() -> FeatureTourWindowController {
             let tour = FeatureTourRenderCases.controller(
-                playback: .live, reduceMotion: { self.reduceMotion }, hostState: { _ in self.host },
+                tapLive: true, playback: .live, reduceMotion: { self.reduceMotion }, hostState: { _ in self.host },
                 present: { _, _ in self.playingAtPresent.append(self.tour?.installedPage?.isPlaybackRunning == true) })
             self.tour = tour
             return tour
         }
 
-        func post(_ name: NSNotification.Name) {
+        /// A window's own notice, from that window.
+        func postWindow(_ name: NSNotification.Name) {
             NotificationCenter.default.post(name: name, object: tour?.tourWindow)
+        }
+
+        /// The application's notice, from the application, as AppKit sends it.
+        func postApp(_ name: NSNotification.Name) {
+            NotificationCenter.default.post(name: name, object: NSApp)
         }
 
         /// The window comes on screen: the state changes, then AppKit's occlusion notice.
         func orderFront() {
             host.windowVisible = true
             host.occlusionVisible = true
-            post(NSWindow.didChangeOcclusionStateNotification)
+            postWindow(NSWindow.didChangeOcclusionStateNotification)
         }
 
         func motion(reduced: Bool) {
@@ -585,16 +677,54 @@ enum FeatureTourRenderCases {
         return "\(keyboard.item?.id ?? "none"):\(keyboard.phase)"
     }
 
-    /// Clicks the row, after checking the target is what a click at the row's middle lands on.
+    /// A mouse press and release in the middle of the row, given to whatever the window hits there, which has to be
+    /// the row's target.
     private static func click(_ id: String, in page: FeatureTourPageView) -> Bool {
         guard let target = SelfTestRenderCapture.find(ID.chordRow(id), in: page) as? FeatureTourRowTarget,
-              let parent = page.superview else { return false }
-        let middle = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: parent)
-        return page.hitTest(middle) === target && target.accessibilityPerformPress()
+              let window = page.window, let content = window.contentView else { return false }
+        content.layoutSubtreeIfNeeded()
+        let middle = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        guard let hit = content.hitTest(content.superview?.convert(middle, from: nil) ?? middle), hit === target
+        else { return false }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                pressure: type == .leftMouseDown ? 1 : 0) else { return false }
+            if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
+        }
+        return true
     }
 
+    /// Each group stands on its own, so one that cannot go on leaves the rest to run.
     private static func playbackRows() {
         pass = .dark
+        selectorRows()
+        firstShowRows()
+        clickRows()
+        dictationRows()
+        lifecycleRows()
+        registrationRows()
+        closeRows()
+        reducedOpenRows()
+    }
+
+    private static func selectorRows() {
+        let selectors = FeatureTourPageView.observedSelectors + [FeatureTourWindowController.activationSelector]
+        let bare = selectors.map { NSStringFromSelector($0) }.filter { $0.filter { $0 == ":" }.count != 1 }
+        check("every notification selector takes the notification", selectors.count == 8 && bare.isEmpty,
+              "\(selectors.count) selectors; without an argument: \(bare.joined(separator: ","))")
+    }
+
+    /// A tour on `page`, its window ordered front.
+    private static func shownTour(page: Int, _ stage: Stage) -> FeatureTourWindowController {
+        let tour = stage.make()
+        tour.show(page: page)
+        stage.orderFront()
+        return tour
+    }
+
+    private static func firstShowRows() {
         let stage = Stage()
         let tour = stage.make()
 
@@ -621,13 +751,55 @@ enum FeatureTourRenderCases {
         pump(0.1)
         check("page replacement: the old page stops", replacedStopped)
         check("page replacement: and is released", replaced == nil)
-        guard let page = tour.installedPage, page.isPlaybackRunning else {
-            check("page replacement: the new page plays", false)
+        check("page replacement: the new page plays", tour.installedPage?.isPlaybackRunning == true)
+        tour.tourWindow?.close()
+    }
+
+    /// Every row of every keys page, by mouse; then one by the accessibility press.
+    private static func clickRows() {
+        let stage = Stage()
+        let tour = shownTour(page: 0, stage)
+        for (index, teaching) in tour.pages.enumerated() where !teaching.commands.isEmpty {
+            tour.show(page: index)
+            let items = FeatureTour.chordItems(page: teaching, map: .defaults())
+            var wrong: [String] = []
+            for (number, item) in items.enumerated() {
+                guard let page = tour.installedPage, click(item.id, in: page) else {
+                    wrong.append("\(item.id): no target under the mouse")
+                    continue
+                }
+                let caption = SelfTestRenderCapture.label(ID.keyboardCaption, in: page)?.stringValue
+                if page.player?.state.item != number || frame(page) != "\(item.id):hold" || caption != item.caption {
+                    wrong.append("\(item.id): shows \(frame(page))")
+                }
+            }
+            check("[\(teaching.id)] a mouse click on each row shows that chord at hold, with its caption",
+                  !items.isEmpty && wrong.isEmpty, wrong.joined(separator: "; "))
+        }
+
+        tour.show(page: 2)
+        let items = FeatureTour.chordItems(page: tour.pages[2], map: .defaults())
+        var pressed = "no row"
+        if let page = tour.installedPage, let item = items.last,
+           let target = SelfTestRenderCapture.find(ID.chordRow(item.id), in: page) as? FeatureTourRowTarget {
+            pressed = target.accessibilityPerformPress() ? frame(page) : "refused"
+        }
+        check("the accessibility press on a row shows that chord at hold",
+              pressed == "\(items.last?.id ?? "none"):hold", pressed)
+        tour.tourWindow?.close()
+    }
+
+    private static func dictationRows() {
+        let stage = Stage()
+        let tour = shownTour(page: 2, stage)
+        defer { tour.tourWindow?.close() }
+        let items = FeatureTour.chordItems(page: tour.pages[2], map: .defaults())
+        let ids = items.map(\.id)
+        check("Dictation lists seven chords", ids.count == 7, ids.joined(separator: ","))
+        guard let page = tour.installedPage else {
+            check("Dictation is installed", false)
             return
         }
-        check("page replacement: the new page plays", true)
-
-        let ids = FeatureTour.chordItems(page: tour.pages[2], map: .defaults()).map(\.id)
         let tops = ids.map { SelfTestRenderCapture.find(ID.chordRow($0), in: page)?.frame.minY ?? -1 }
         let cancel = SelfTestRenderCapture.label(ID.chordCancel, in: page)?.stringValue
         check("the Cancel row is there, after Lock",
@@ -650,70 +822,127 @@ enum FeatureTourRenderCases {
         check("through the last item and back to item 0",
               last == "\(ids[6]):letGo" && frame(page) == "\(ids[0]):idle", "\(last) -> \(frame(page))")
         let caption = SelfTestRenderCapture.label(ID.keyboardCaption, in: page)?.stringValue
-        check("the caption is the shown chord's",
-              caption == FeatureTour.chordItems(page: tour.pages[2], map: .defaults())[0].caption, caption ?? "missing")
+        check("the caption is the shown chord's", caption == items[0].caption, caption ?? "missing")
+    }
+
+    /// Hidden, miniaturized, covered, Reduce Motion, and a page that is only measured.
+    private static func lifecycleRows() {
+        let stage = Stage()
+        let tour = shownTour(page: 2, stage)
+        defer { tour.tourWindow?.close() }
+        let ids = FeatureTour.chordItems(page: tour.pages[2], map: .defaults()).map(\.id)
+        guard let page = tour.installedPage, page.isPlaybackRunning, let first = ids.first, let last = ids.last,
+              first != last else {
+            check("lifecycle: a playing Dictation page with two chords or more", false, ids.joined(separator: ","))
+            return
+        }
 
         stage.host.appHidden = true
-        stage.post(NSApplication.didHideNotification)
+        stage.postApp(NSApplication.didHideNotification)
         let hidden = page.isPlaybackRunning
         stage.host.appHidden = false
-        stage.post(NSApplication.didUnhideNotification)
+        stage.postApp(NSApplication.didUnhideNotification)
         check("hide and unhide: the timer stops, then runs", !hidden && page.isPlaybackRunning)
 
         stage.host.miniaturized = true
-        stage.post(NSWindow.didMiniaturizeNotification)
+        stage.postWindow(NSWindow.didMiniaturizeNotification)
         let miniature = page.isPlaybackRunning
         stage.host.miniaturized = false
-        stage.post(NSWindow.didDeminiaturizeNotification)
+        stage.postWindow(NSWindow.didDeminiaturizeNotification)
         check("miniaturize and back: the timer stops, then runs", !miniature && page.isPlaybackRunning)
 
         stage.host.occlusionVisible = false
-        stage.post(NSWindow.didChangeOcclusionStateNotification)
+        stage.postWindow(NSWindow.didChangeOcclusionStateNotification)
         let covered = page.isPlaybackRunning
         stage.orderFront()
         check("covered and uncovered: the timer stops, then runs", !covered && page.isPlaybackRunning)
 
-        _ = click(ids[2], in: page)
+        _ = click(first, in: page)
         stage.motion(reduced: true)
         check("Reduce Motion switched on: that item, still, and no timer",
-              !page.isPlaybackRunning && frame(page) == "\(ids[2]):tap", frame(page))
-        _ = click(ids[4], in: page)
+              !page.isPlaybackRunning && frame(page) == "\(first):tap", frame(page))
+        _ = click(last, in: page)
         check("Reduce Motion: a click shows that item still",
-              !page.isPlaybackRunning && frame(page) == "\(ids[4]):tap", frame(page))
+              !page.isPlaybackRunning && frame(page) == "\(last):tap", frame(page))
         stage.motion(reduced: false)
         check("Reduce Motion switched off: playback resumes from that item",
-              page.isPlaybackRunning && frame(page) == "\(ids[4]):idle", frame(page))
+              page.isPlaybackRunning && frame(page) == "\(last):idle", frame(page))
 
         let measuring = hosted(tour.makePageView(2))
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: measuring.window)
         measuring.updatePlayback(.occlusionChanged)
         check("a page that is only measured or captured never ticks",
               !measuring.isPlaybackRunning && measuring.player?.timersMade == 0)
+    }
 
-        tour.tourWindow?.close()
-        check("close: the timer stops", !page.isPlaybackRunning)
+    /// The page's own close notice, alone: its window is a bare host, so no controller hears it.
+    private static func registrationRows() {
+        let stage = Stage()
+        let tour = stage.make()
+        let page = hosted(tour.makePageView(2))
+        stage.host.windowVisible = true
+        stage.host.occlusionVisible = true
+        page.setInstalled(true)
+        let ran = page.isPlaybackRunning
+        NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: page.window)
+        check("the page hears its window closing and stops", ran && !page.isPlaybackRunning)
+        page.setInstalled(false)
+    }
+
+    /// Close releases the page, its player and the practice text while the controller lives on; reopening builds
+    /// a fresh page.
+    private static func closeRows() {
+        let stage = Stage()
+        let tour = stage.make()
+        weak var closed: FeatureTourPageView?
+        weak var player: FeatureTourPlayer?
+        weak var practice: NSTextView?
+        var held = false
+        var stopped = false
+        autoreleasepool {
+            tour.show(page: 2)
+            stage.orderFront()
+            let page = tour.installedPage
+            closed = page
+            player = page?.player
+            practice = page?.practiceField
+            practice?.string = "words said into the practice box"
+            held = closed != nil && player != nil && practice != nil && page?.isPlaybackRunning == true
+            tour.tourWindow?.close()
+            stopped = page?.isPlaybackRunning == false
+        }
+        pump(0.1)
+        check("close: the timer stops", held && stopped)
+        check("close: the page, its player and the practice text are released before any reopen",
+              held && closed == nil && player == nil && practice == nil && tour.tourWindow != nil
+                && tour.installedPage == nil,
+              "page \(closed == nil ? "gone" : "ALIVE"), player \(player == nil ? "gone" : "ALIVE"), "
+                + "practice box \(practice == nil ? "gone" : "ALIVE")")
+
         stage.host.windowVisible = false
         stage.host.occlusionVisible = false
-        tour.show(page: 0)
+        tour.show(page: 2)
         let reopening = tour.installedPage?.isPlaybackRunning
         stage.orderFront()
-        check("reopen: a fresh page plays once the window is front",
-              reopening == false && tour.installedPage !== page && tour.installedPage?.isPlaybackRunning == true
-                && !page.isPlaybackRunning)
+        check("reopen: a fresh page, its practice box empty, plays once the window is front",
+              reopening == false && tour.installedPage?.isPlaybackRunning == true
+                && tour.installedPage?.practiceField?.string == "")
         tour.tourWindow?.close()
+    }
 
+    private static func reducedOpenRows() {
+        let stage = Stage()
         stage.reduceMotion = true
-        let still = stage.make()
-        still.show(page: 2)
-        stage.orderFront()
-        if let page = still.installedPage {
+        let tour = shownTour(page: 2, stage)
+        let first = FeatureTour.chordItems(page: tour.pages[2], map: .defaults()).first?.id ?? "none"
+        if let page = tour.installedPage {
             check("opened with Reduce Motion on: the first item at tap, no timer ever",
-                  !page.isPlaybackRunning && page.player?.timersMade == 0 && frame(page) == "\(ids[0]):tap",
+                  !page.isPlaybackRunning && page.player?.timersMade == 0 && frame(page) == "\(first):tap",
                   frame(page))
         } else {
             check("opened with Reduce Motion on: the first item at tap, no timer ever", false, "no page")
         }
-        still.tourWindow?.close()
+        tour.tourWindow?.close()
     }
 
     private static func pump(_ seconds: TimeInterval) {

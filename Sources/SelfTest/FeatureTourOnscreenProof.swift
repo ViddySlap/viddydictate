@@ -14,8 +14,10 @@ import Cocoa
 /// (default 1), so a second shell can run the printed `screencapture -o -l <windowNumber> <file>`. It also tries
 /// an in-process capture of that window with `CGWindowListCreateImage` and says whether it worked: that call can
 /// need Screen Recording permission, and newer SDKs mark it unavailable, so it is looked up at run time and its
-/// failure is reported, not failed. The chord keyboard plays here as it does for a user, and a page whose window is
-/// visible but whose keyboard did not start fails. Exit 0 when every page was shown on screen in the tour window.
+/// failure is reported, not failed. The chord keyboard plays here as it does for a user: every page that teaches
+/// keys must be in a visible, unoccluded window and be seen to change frame (with Reduce Motion on, to hold one tap
+/// frame with no timer). Leave the tour window uncovered while it runs. Exit 0 when every page was shown on screen
+/// in the tour window and every keyboard passed.
 enum FeatureTourOnscreenProof {
     static func run(outDir: String, hold: TimeInterval) -> Bool {
         // Line-buffered, so a worker tailing this output sees each window number while the page is still up.
@@ -32,7 +34,7 @@ enum FeatureTourOnscreenProof {
         let tour = FeatureTourRenderCases.controller(playback: .live,
                                                      reduceMotion: FeatureTourWindowController.reduceMotionLive)
         var shown = 0
-        var stuck = 0
+        var failedKeyboards = 0
         var inProcess = 0
         for index in tour.pages.indices {
             tour.show(page: index)
@@ -46,13 +48,14 @@ enum FeatureTourOnscreenProof {
             }
             shown += 1
             window.displayIfNeeded()
-            if let page = tour.installedPage, page.player != nil {
-                let visible = window.occlusionState.contains(.visible)
-                let still = FeatureTourWindowController.reduceMotionLive()
-                print("[feature-tour-onscreen-proof]   keyboard: playing=\(page.isPlaybackRunning) "
-                    + "windowVisible=\(visible) reduceMotion=\(still)")
-                if visible && !still && !page.isPlaybackRunning { stuck += 1 }
+            let teaches = !tour.pages[index].commands.isEmpty
+            let problems = keyboardProblems(of: tour.installedPage, teaches: teaches, in: window,
+                                            reduceMotion: FeatureTourWindowController.reduceMotionLive())
+            if teaches || !problems.isEmpty {
+                print("[feature-tour-onscreen-proof]   keyboard: "
+                    + (problems.isEmpty ? "ok" : "FAIL " + problems.joined(separator: "; ")))
             }
+            if !problems.isEmpty { failedKeyboards += 1 }
             print("[feature-tour-onscreen-proof] page \(index + 1) of \(tour.pages.count) "
                 + "\(tour.pages[index].id) windowNumber=\(window.windowNumber) "
                 + "appearance=\(window.effectiveAppearance.name.rawValue) "
@@ -64,10 +67,47 @@ enum FeatureTourOnscreenProof {
         }
         app.windows.first { $0.title == FeatureTour.windowTitle }?.close()
         pump(0.1)
-        let ok = shown == tour.pages.count && stuck == 0
+        let ok = shown == tour.pages.count && failedKeyboards == 0
         print("[feature-tour-onscreen-proof] \(ok ? "PASS" : "FAIL"): \(shown) of \(tour.pages.count) pages shown "
-            + "on screen; in-process capture worked for \(inProcess) of \(tour.pages.count); \(stuck) visible keyboard(s) not playing")
+            + "on screen; in-process capture worked for \(inProcess) of \(tour.pages.count); "
+            + "\(failedKeyboards) failed keyboard(s)")
         return ok
+    }
+
+    /// What is wrong with the keyboard on the page now on screen. Whether there should be one comes from the page's
+    /// commands, not from what was built.
+    private static func keyboardProblems(of page: FeatureTourPageView?, teaches: Bool, in window: NSWindow,
+                                         reduceMotion: Bool) -> [String] {
+        guard let page else { return ["no installed page"] }
+        let board = SelfTestRenderCapture.find(FeatureTourPageView.ID.keyboard, in: page) as? FeatureTourKeyboardView
+        guard teaches else {
+            return board == nil && page.player == nil ? [] : ["a keyboard on a page that teaches no keys"]
+        }
+        guard let board, page.player != nil else { return ["no keyboard player"] }
+        func unoccluded() -> Bool {
+            window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        }
+        for _ in 0..<20 where !unoccluded() { pump(0.1) }
+        guard unoccluded() else { return ["the window is not visible and unoccluded, so nothing was observed"] }
+
+        func frame() -> String { "\(board.item?.id ?? "none"):\(board.phase)" }
+        let first = frame()
+        var changed = false
+        var ran = page.isPlaybackRunning
+        // More than two 0.7 s phases.
+        for _ in 0..<18 {
+            pump(0.1)
+            changed = changed || frame() != first
+            ran = ran || page.isPlaybackRunning
+            if changed && !reduceMotion { break }
+        }
+        if reduceMotion {
+            var problems: [String] = []
+            if ran { problems.append("a timer runs under Reduce Motion") }
+            if changed || board.phase != .tap { problems.append("not a still tap frame under Reduce Motion") }
+            return problems
+        }
+        return changed ? [] : ["the frame never advanced from \(first)"]
     }
 
     /// Runs the event loop for `seconds`, so the window is ordered in, laid out and drawn as in the app.

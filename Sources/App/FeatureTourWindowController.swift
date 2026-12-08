@@ -118,7 +118,7 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         if window == nil { build() }
         if !wasVisible {
             // macOS sends nothing when a TCC grant changes; coming back from System Settings is when to look again.
-            NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive),
+            NotificationCenter.default.addObserver(self, selector: Self.activationSelector,
                                                    name: NSApplication.didBecomeActiveNotification, object: nil)
         }
         go(to: page)
@@ -243,13 +243,20 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         self.scroll = scroll
     }
 
-    @objc private func appBecameActive() { refreshIfChanged() }
+    static let activationSelector = #selector(FeatureTourWindowController.appBecameActive(_:))
+
+    @objc private func appBecameActive(_ notification: Notification) { refreshIfChanged() }
 
     func windowWillClose(_ notification: Notification) {
         // Closing is all Skip tour and Done do: nothing was changed, so there is nothing to undo or save. The
         // window is kept, and the next show opens it on page 1 again.
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification,
                                                   object: nil)
+        // The page goes now, with its player and any practice text; the next show builds a fresh one.
+        window?.makeFirstResponder(nil)
+        installedPage?.setInstalled(false)
+        installedPage = nil
+        scroll?.documentView = nil
         shownFacts = nil
     }
 }
@@ -273,6 +280,8 @@ final class FeatureTourPageView: NSView {
     private(set) weak var practiceField: NSTextView?
     /// The key unit this page's keyboard is drawn at; nil on a page without one.
     private(set) var keyboardUnit: CGFloat?
+    /// `naturalHeight` as first laid out, with the full-size keyboard: what chose `keyboardUnit`.
+    private(set) var naturalHeightAtFullScale: CGFloat = 0
     private(set) var isInstalled = false
     /// This page's playback, on a page with a keyboard.
     private(set) var player: FeatureTourPlayer?
@@ -347,6 +356,7 @@ final class FeatureTourPageView: NSView {
         identifier = NSUserInterfaceItemIdentifier("feature-tour-page-\(page.id)")
         appearance = FeatureTourWindowController.drawingAppearance
         build(minimumHeight: minimumHeight, unit: FeatureTourKeyboard.unit)
+        naturalHeightAtFullScale = naturalHeight
         // A page too tall with the full-size keyboard is laid out again with the small one.
         if keyboardUnit != nil {
             let unit = FeatureTourKeysLayout.unit(naturalHeightAtFullScale: naturalHeight)
@@ -668,15 +678,19 @@ final class FeatureTourPageView: NSView {
     }
 
     private static let windowEvents: [(NSNotification.Name, Selector)] = [
-        (NSWindow.didChangeOcclusionStateNotification, #selector(FeatureTourPageView.occlusionChanged)),
-        (NSWindow.didMiniaturizeNotification, #selector(FeatureTourPageView.windowMiniaturized)),
-        (NSWindow.didDeminiaturizeNotification, #selector(FeatureTourPageView.windowDeminiaturized)),
-        (NSWindow.willCloseNotification, #selector(FeatureTourPageView.windowClosing)),
+        (NSWindow.didChangeOcclusionStateNotification, #selector(FeatureTourPageView.occlusionChanged(_:))),
+        (NSWindow.didMiniaturizeNotification, #selector(FeatureTourPageView.windowMiniaturized(_:))),
+        (NSWindow.didDeminiaturizeNotification, #selector(FeatureTourPageView.windowDeminiaturized(_:))),
+        (NSWindow.willCloseNotification, #selector(FeatureTourPageView.windowClosing(_:))),
     ]
     private static let appEvents: [(NSNotification.Name, Selector)] = [
-        (NSApplication.didHideNotification, #selector(FeatureTourPageView.appWasHidden)),
-        (NSApplication.didUnhideNotification, #selector(FeatureTourPageView.appWasUnhidden)),
+        (NSApplication.didHideNotification, #selector(FeatureTourPageView.appWasHidden(_:))),
+        (NSApplication.didUnhideNotification, #selector(FeatureTourPageView.appWasUnhidden(_:))),
     ]
+
+    private static let motionEvent = #selector(FeatureTourPageView.motionSettingChanged(_:))
+    /// Every selector a page registers, for the render gate: each must take the notification.
+    static var observedSelectors: [Selector] { (windowEvents + appEvents).map { $0.1 } + [motionEvent] }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
@@ -698,19 +712,19 @@ final class FeatureTourPageView: NSView {
                 NotificationCenter.default.addObserver(self, selector: action, name: name, object: nil)
             }
             NSWorkspace.shared.notificationCenter.addObserver(
-                self, selector: #selector(motionSettingChanged),
+                self, selector: Self.motionEvent,
                 name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         }
         updatePlayback(.movedToWindow)
     }
 
-    @objc private func occlusionChanged() { updatePlayback(.occlusionChanged) }
-    @objc private func windowMiniaturized() { updatePlayback(.miniaturized) }
-    @objc private func windowDeminiaturized() { updatePlayback(.deminiaturized) }
-    @objc private func windowClosing() { updatePlayback(.windowClosing) }
-    @objc private func appWasHidden() { updatePlayback(.appHidden) }
-    @objc private func appWasUnhidden() { updatePlayback(.appUnhidden) }
-    @objc private func motionSettingChanged() { updatePlayback(.reduceMotionChanged) }
+    @objc private func occlusionChanged(_ note: Notification) { updatePlayback(.occlusionChanged) }
+    @objc private func windowMiniaturized(_ note: Notification) { updatePlayback(.miniaturized) }
+    @objc private func windowDeminiaturized(_ note: Notification) { updatePlayback(.deminiaturized) }
+    @objc private func windowClosing(_ note: Notification) { updatePlayback(.windowClosing) }
+    @objc private func appWasHidden(_ note: Notification) { updatePlayback(.appHidden) }
+    @objc private func appWasUnhidden(_ note: Notification) { updatePlayback(.appUnhidden) }
+    @objc private func motionSettingChanged(_ note: Notification) { updatePlayback(.reduceMotionChanged) }
 
     /// D7's permission ticks, in the first-run permissions screen's own words (GRANTED / NEEDED).
     private func addPermissions(at y: CGFloat, width: CGFloat) -> CGFloat {

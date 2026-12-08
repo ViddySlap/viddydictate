@@ -211,12 +211,14 @@ enum FeatureTourPlaybackSelfTest {
     // MARK: - the pixel check's verdict
 
     /// A stand-in capture built from a paint: each cap is wholly its lit colour.
-    private static func verdict(_ paint: KeyboardPaint, unit: CGFloat, letGo: Bool) -> [String] {
+    private static func verdict(_ paint: KeyboardPaint, unit: CGFloat, letGo: Bool,
+                                missing: CGRect? = nil) -> [String] {
         let rects = FeatureTourKeyboard.keyRects(unit: unit)
         func lit(_ tint: FeatureTourKeyboardPixelCheck.Tint) -> [KeyPlace] {
             tint == .tap ? paint.tapLit : paint.holdLit.filter { !paint.tapLit.contains($0) }
         }
         return FeatureTourKeyboardPixelCheck.problems(unit: unit, letGo: letGo, share: { area, tint in
+            if let missing, area == FeatureTourKeyboardPixelCheck.inside(missing, unit: unit) { return nil }
             let covered = lit(tint).compactMap { rects[$0]?.intersection(area) }
                 .filter { !$0.isNull }.map { $0.width * $0.height }.reduce(0, +)
             return Double(covered / (area.width * area.height))
@@ -250,6 +252,53 @@ enum FeatureTourPlaybackSelfTest {
                  passes.joined(separator: "; "))
         r.record("pixel check: Space painted for K, or a cap still lit at let go, is caught",
                  swapped.count == 4 && swapped.allSatisfy { $0 })
+        checkPixelPredicates(items[1], r)
+    }
+
+    /// One thing wrong at a time, everything else painted right: each predicate has to catch its own.
+    private static func checkPixelPredicates(_ lock: ChordItem, _ r: SelfTestReporter) {
+        typealias Check = FeatureTourKeyboardPixelCheck
+        let tap = FeatureTourKeyboard.paint(item: lock, phase: .tap)
+        let released = FeatureTourKeyboard.paint(item: lock, phase: .letGo)
+        var noK = tap, spaceToo = tap, noHold = tap, stray = released
+        noK.tapLit = []
+        spaceToo.tapLit.append(.space)
+        noHold.holdLit = []
+        stray.holdLit = [.a]
+        let cases: [(String, KeyboardPaint, Bool, String)] = [
+            ("K without its amber", noK, false, "K lacks the tap colour"),
+            ("amber on Space as well", spaceToo, false, "Space carries the tap colour"),
+            ("Right Option not held", noHold, false, "Right Option lacks the hold colour"),
+            ("an unrelated cap lit at let go", stray, true, "a cap carries the hold colour"),
+        ]
+        for (name, paint, letGo, expected) in cases {
+            let found = [FeatureTourKeyboard.unit, FeatureTourKeyboard.smallUnit].map {
+                verdict(paint, unit: $0, letGo: letGo)
+            }
+            r.record("pixel check: \(name), alone, is caught",
+                     found.allSatisfy { $0.count == 1 && $0[0].hasPrefix(expected) },
+                     found.map { $0.joined(separator: "; ") }.joined(separator: " | "))
+        }
+
+        let unit = FeatureTourKeyboard.unit
+        let gone = [Check.k, Check.space, Check.rightOption].map {
+            verdict(released, unit: unit, letGo: true, missing: $0)
+        }
+        r.record("pixel check: a cap with no sample at let go is a failure, not an unlit cap",
+                 gone.allSatisfy { !$0.isEmpty && $0.allSatisfy { $0.hasSuffix("no sample") } },
+                 gone.map { "\($0.count)" }.joined(separator: ","))
+        let board = Check.problems(unit: unit, letGo: true, share: { _, _ in 0 }, anywhere: { _ in nil })
+        r.record("pixel check: no sample of the whole keyboard is a failure", !board.isEmpty)
+
+        var wrong = tap
+        wrong.tapLit = [.space]
+        let swap = verdict(wrong, unit: unit, letGo: false)
+        let others = [[], ["no capture"], verdict(noK, unit: unit, letGo: false),
+                      verdict(spaceToo, unit: unit, letGo: false), swap + ["Right Option lacks the hold colour (0%)"],
+                      verdict(wrong, unit: unit, letGo: false, missing: Check.k)]
+        r.record("pixel check: only the wrong-cap verdict satisfies the swap control",
+                 Check.isSwapVerdict(swap) && !others.contains(where: Check.isSwapVerdict),
+                 swap.joined(separator: "; "))
     }
 }
 
@@ -281,12 +330,15 @@ enum FeatureTourKeyboardPixelCheck {
     }
 
     /// Lock rebound to K, Dictation item 1. `share` is the part of a rect (keyboard points) in a tint, `anywhere`
-    /// that part of the whole keyboard.
-    static func problems(unit: CGFloat, letGo: Bool, share: (CGRect, Tint) -> Double,
-                         anywhere: (Tint) -> Double) -> [String] {
+    /// that part of the whole keyboard; nil from either is a capture with nothing there to judge, which fails.
+    static func problems(unit: CGFloat, letGo: Bool, share: (CGRect, Tint) -> Double?,
+                         anywhere: (Tint) -> Double?) -> [String] {
         var problems: [String] = []
         func expect(_ name: String, _ cap: CGRect, _ tint: Tint, lit: Bool) {
-            let part = share(inside(cap, unit: unit), tint)
+            guard let part = share(inside(cap, unit: unit), tint) else {
+                problems.append("\(name): no sample")
+                return
+            }
             // A lit cap is mostly its colour; its legend takes the rest.
             if lit ? part < 0.4 : part > 0.02 {
                 problems.append("\(name) \(lit ? "lacks" : "carries") the \(tint) colour (\(Int(part * 100))%)")
@@ -297,7 +349,11 @@ enum FeatureTourKeyboardPixelCheck {
                 for (name, cap) in [("K", k), ("Space", space), ("Right Option", rightOption)] {
                     expect(name, cap, tint, lit: false)
                 }
-                if anywhere(tint) > 0.001 { problems.append("a cap carries the \(tint) colour") }
+                guard let part = anywhere(tint) else {
+                    problems.append("the keyboard: no sample")
+                    continue
+                }
+                if part > 0.001 { problems.append("a cap carries the \(tint) colour") }
             }
         } else {
             expect("K", k, .tap, lit: true)
@@ -305,5 +361,11 @@ enum FeatureTourKeyboardPixelCheck {
             expect("Right Option", rightOption, .hold, lit: true)
         }
         return problems
+    }
+
+    /// The verdict Space painted where K belongs must give, and nothing else: K unlit and Space lit.
+    static func isSwapVerdict(_ problems: [String]) -> Bool {
+        problems.count == 2 && problems[0].hasPrefix("K lacks the tap colour")
+            && problems[1].hasPrefix("Space carries the tap colour")
     }
 }
