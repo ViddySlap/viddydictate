@@ -263,6 +263,9 @@ enum FeatureTourRenderCases {
         check("[\(name)] every button title is non-empty and visible against its bezel (\(minimumTextContrast):1, "
                 + "pixels)", buttons.problems.isEmpty,
               buttons.problems.isEmpty ? buttons.summary : buttons.problems.joined(separator: "; "))
+        let glow = glowProblems(of: SelfTestRenderCapture.find(ID.next, in: view), in: view, pixels: pixels)
+        check("[\(name)] Next is the glowing button, in its layer and in the pixels", glow.isEmpty,
+              glow.joined(separator: "; "))
         let dots = dotProblems(in: view, pixels: pixels, expected: pages.count, current: index)
         check("[\(name)] shows \(pages.count) page dots, page \(index + 1) the distinct one", dots.isEmpty,
               dots.joined(separator: "; "))
@@ -706,6 +709,8 @@ enum FeatureTourRenderCases {
         lifecycleRows()
         registrationRows()
         closeRows()
+        replacedPracticeRows()
+        retireRows()
         reducedOpenRows()
     }
 
@@ -727,22 +732,23 @@ enum FeatureTourRenderCases {
     private static func firstShowRows() {
         let stage = Stage()
         let tour = stage.make()
-
-        tour.show(page: 0)
-        let early = tour.installedPage?.isPlaybackRunning
-        check("first show: nothing plays before the window is ordered front",
-              stage.playingAtPresent == [false] && early == false)
-        stage.orderFront()
-        check("first show: the occlusion change starts the installed page",
-              tour.installedPage?.isPlaybackRunning == true)
-        tour.installedPage?.updatePlayback(.occlusionChanged)
-        tour.installedPage?.updatePlayback(.installed)
-        check("deciding twice makes no second timer", tour.installedPage?.player?.timersMade == 1,
-              "\(tour.installedPage?.player?.timersMade ?? -1) timer(s)")
-
         weak var replaced: FeatureTourPageView?
         var replacedStopped = false
+        // The pool covers the first show too, where the page is built and installed: AppKit may autorelease it
+        // there, the app's event loop drains that after each event, and nothing drains this gate's outer pool.
         autoreleasepool {
+            tour.show(page: 0)
+            let early = tour.installedPage?.isPlaybackRunning
+            check("first show: nothing plays before the window is ordered front",
+                  stage.playingAtPresent == [false] && early == false)
+            stage.orderFront()
+            check("first show: the occlusion change starts the installed page",
+                  tour.installedPage?.isPlaybackRunning == true)
+            tour.installedPage?.updatePlayback(.occlusionChanged)
+            tour.installedPage?.updatePlayback(.installed)
+            check("deciding twice makes no second timer", tour.installedPage?.player?.timersMade == 1,
+                  "\(tour.installedPage?.player?.timersMade ?? -1) timer(s)")
+
             let old = tour.installedPage
             replaced = old
             tour.show(page: 2)
@@ -917,7 +923,7 @@ enum FeatureTourRenderCases {
               held && closed == nil && player == nil && practice == nil && tour.tourWindow != nil
                 && tour.installedPage == nil,
               "page \(closed == nil ? "gone" : "ALIVE"), player \(player == nil ? "gone" : "ALIVE"), "
-                + "practice box \(practice == nil ? "gone" : "ALIVE")")
+                + "practice box \(practice == nil ? "gone" : "ALIVE")" + holders(of: practice, in: tour.tourWindow))
 
         stage.host.windowVisible = false
         stage.host.occlusionVisible = false
@@ -928,6 +934,70 @@ enum FeatureTourRenderCases {
               reopening == false && tour.installedPage?.isPlaybackRunning == true
                 && tour.installedPage?.practiceField?.string == "")
         tour.tourWindow?.close()
+    }
+
+    /// What a practice box that should be gone is still attached to, for the failing row's line.
+    private static func holders(of text: NSTextView?, in window: NSWindow?) -> String {
+        guard let text else { return "" }
+        let client = NSTextInputContext.current.map { ($0.client as AnyObject) === text } ?? false
+        return " (retain count \(CFGetRetainCount(text)), superview \(text.superview != nil), "
+            + "window \(text.window != nil), first responder \(window?.firstResponder === text), "
+            + "current input client \(client))"
+    }
+
+    /// Leaving Dictation for another page releases its practice box too.
+    private static func replacedPracticeRows() {
+        let stage = Stage()
+        weak var page: FeatureTourPageView?
+        weak var practice: NSTextView?
+        var held = false
+        // The controller outlives the pool, so only the page change can release the page.
+        let tour = stage.make()
+        autoreleasepool {
+            tour.show(page: 2)
+            stage.orderFront()
+            page = tour.installedPage
+            practice = page?.practiceField
+            practice?.string = "words said into the practice box"
+            held = page != nil && practice != nil
+            tour.show(page: 3)
+        }
+        pump(0.1)
+        check("page replacement: Dictation and its practice box are released", held && page == nil && practice == nil,
+              "page \(page == nil ? "gone" : "ALIVE"), practice box \(practice == nil ? "gone" : "ALIVE")"
+                + holders(of: practice, in: tour.tourWindow))
+        tour.tourWindow?.close()
+    }
+
+    /// What a page lets go of as it leaves, read on a page and box the row itself keeps alive.
+    private static func retireRows() {
+        let ways: [(String, (FeatureTourWindowController) -> Void)] = [
+            ("close", { $0.tourWindow?.close() }), ("page replacement", { $0.show(page: 3) }),
+        ]
+        for (way, leave) in ways {
+            let stage = Stage()
+            let tour = shownTour(page: 2, stage)
+            if let page = tour.installedPage, let text = page.practiceField as? FeatureTourPracticeTextView {
+                text.string = "words said into the practice box"
+                let wired = text.onFocusChange != nil && text.superview != nil
+                leave(tour)
+                check("\(way): the practice box is emptied, detached and unhooked",
+                      wired && text.string.isEmpty && text.superview == nil && text.onFocusChange == nil
+                        && page.practiceField == nil,
+                      "\(text.string.count) characters, superview \(text.superview != nil), "
+                        + "focus callback \(text.onFocusChange != nil)")
+            } else {
+                check("\(way): the practice box is emptied, detached and unhooked", false, "no practice box")
+            }
+            tour.tourWindow?.close()
+
+            let first = shownTour(page: 0, Stage())
+            let next = first.installedPage.flatMap { SelfTestRenderCapture.find(ID.next, in: $0) as? NSButton }
+            let had = next?.keyEquivalent == "\r"
+            leave(first)
+            check("\(way): the page that left gives up Return", had && next?.keyEquivalent == "")
+            first.tourWindow?.close()
+        }
     }
 
     private static func reducedOpenRows() {
@@ -946,7 +1016,7 @@ enum FeatureTourRenderCases {
     }
 
     private static func pump(_ seconds: TimeInterval) {
-        RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        autoreleasepool { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     }
 
     // MARK: - is it visible
@@ -1023,6 +1093,28 @@ enum FeatureTourRenderCases {
             }
         }
         return (problems, seen.joined(separator: ", "))
+    }
+
+    /// The selected button's glow: set on its layer, and in the pixels 3 pt left of it, which must stand off the
+    /// bare panel in the page's margin at the same height. The light and dark comparison alone would pass two
+    /// renders that had both lost it.
+    private static func glowProblems(of button: NSView?, in view: NSView,
+                                     pixels: SelfTestRenderCapture.Pixels?) -> [String] {
+        guard let button, let layer = button.layer else { return ["no button layer"] }
+        var problems: [String] = []
+        if !(layer.shadowOpacity > 0.5 && layer.shadowRadius > 0 && !layer.masksToBounds) {
+            problems.append("layer: shadow opacity \(layer.shadowOpacity), radius \(Int(layer.shadowRadius)), "
+                + "masks \(layer.masksToBounds)")
+        }
+        let y = button.frame.midY
+        guard let pixels,
+              let beside = pixels.bounds(of: NSRect(x: button.frame.minX - 3, y: y, width: 1, height: 1), in: view),
+              let margin = pixels.bounds(of: NSRect(x: 12, y: y, width: 1, height: 1), in: view) else {
+            return problems + ["pixels: no sample"]
+        }
+        let lift = pixels.rgb(x: beside.x0, y: beside.y0).distance(to: pixels.rgb(x: margin.x0, y: margin.y0))
+        if lift < 0.05 { problems.append("pixels: no glow beside it (\(String(format: "%.3f", lift)))") }
+        return problems
     }
 
     /// (d) The dots: the view says `expected` with `current` lit, AND the pixels show `expected` separate dots
@@ -1120,6 +1212,14 @@ enum FeatureTourRenderCases {
               bareDots.joined(separator: "; "))
         let bareOpaque = barePixels.map(opaqueProblems) ?? []
         check("negative control: ... and the opacity check", !bareOpaque.isEmpty, bareOpaque.joined(separator: "; "))
+
+        // Back is not selected, so it has no glow to find.
+        let plain = hosted(tour.makePageView(1))
+        let plainPixels = SelfTestRenderCapture.render(plain).flatMap { SelfTestRenderCapture.Pixels($0, of: plain) }
+        let unlit = glowProblems(of: SelfTestRenderCapture.find(ID.back, in: plain), in: plain, pixels: plainPixels)
+        check("negative control: Back, not selected, fails the glow check in its layer and in the pixels",
+              unlit.contains { $0.hasPrefix("layer") } && unlit.contains { $0.hasPrefix("pixels: no glow") },
+              unlit.joined(separator: "; "))
 
         // One dot where there should be thirteen.
         let strip = FlippedSectionView(frame: NSRect(x: 0, y: 0, width: 620, height: 58))

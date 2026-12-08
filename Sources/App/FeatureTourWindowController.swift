@@ -186,7 +186,7 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         guard let scroll else { return }
         shownFacts = facts
         let view = makePageView(index, facts: facts)
-        installedPage?.setInstalled(false)
+        retireInstalledPage()
         scroll.documentView = view
         installedPage = view
         // On a first show the window is not yet ordered front, so playback starts on its occlusion change.
@@ -194,6 +194,13 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         scroll.contentView.scroll(to: .zero)
         // D9: a live practice box takes the focus, so the first dictation lands in it with no click.
         if let field = view.practiceField, field.isEditable { window?.makeFirstResponder(field) }
+    }
+
+    /// Takes the installed page off the screen for good, before it is replaced or the window closes.
+    private func retireInstalledPage() {
+        window?.makeFirstResponder(nil)
+        installedPage?.retire()
+        installedPage = nil
     }
 
     /// Re-read on every visit to the local models page, so an app started in the meantime reads RUNNING.
@@ -253,9 +260,7 @@ final class FeatureTourWindowController: NSObject, NSWindowDelegate {
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification,
                                                   object: nil)
         // The page goes now, with its player and any practice text; the next show builds a fresh one.
-        window?.makeFirstResponder(nil)
-        installedPage?.setInstalled(false)
-        installedPage = nil
+        retireInstalledPage()
         scroll?.documentView = nil
         shownFacts = nil
     }
@@ -305,6 +310,8 @@ final class FeatureTourPageView: NSView {
     private weak var keyboard: FeatureTourKeyboardView?
     private weak var keyboardCaption: NSTextField?
     private var rowTargets: [FeatureTourRowTarget] = []
+    /// Next (Done on the last page), the one selected button.
+    private weak var nextButton: NSButton?
     private let L: CGFloat = 24
     private static let footerHeight: CGFloat = 58
 
@@ -370,6 +377,39 @@ final class FeatureTourPageView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("no coder") }
+
+    // MARK: - leaving and drawing
+
+    /// The page will not be shown again. Stops playback and lets go of what AppKit may hold on to by itself: the
+    /// window's default button, and the practice box with its input context, text checking and delayed calls.
+    func retire() {
+        setInstalled(false)
+        if let next = nextButton {
+            next.keyEquivalent = ""
+            if let cell = next.cell as? NSButtonCell, window?.defaultButtonCell === cell {
+                window?.defaultButtonCell = nil
+            }
+        }
+        guard let text = practiceField as? FeatureTourPracticeTextView else { return }
+        text.onFocusChange = nil
+        NSObject.cancelPreviousPerformRequests(withTarget: text)
+        text.inputContext?.discardMarkedText()
+        text.inputContext?.deactivate()
+        text.isContinuousSpellCheckingEnabled = false
+        text.isGrammarCheckingEnabled = false
+        text.isAutomaticSpellingCorrectionEnabled = false
+        text.isAutomaticTextReplacementEnabled = false
+        text.string = ""
+        text.enclosingScrollView?.documentView = nil
+        practiceField = nil
+    }
+
+    /// AppKit rewrites a layer-backed control's shadow when it sees fit, so Next's glow is put back before every
+    /// draw rather than trusted to have lasted since the page was built.
+    override func viewWillDraw() {
+        super.viewWillDraw()
+        if let nextButton { Phosphor.styleCell(nextButton, selected: true) }
+    }
 
     // MARK: - build
 
@@ -500,6 +540,9 @@ final class FeatureTourPageView: NSView {
         let button = NSButton(title: title, target: target, action: action)
         button.isBordered = false
         button.isEnabled = enabled
+        // Before the layer is styled: a button built under a light system and then moved under the page's dark
+        // appearance had its glow dropped.
+        button.appearance = FeatureTourWindowController.drawingAppearance
         button.wantsLayer = true
         button.layer?.cornerRadius = 8
         button.layer?.borderWidth = 1.5
@@ -844,6 +887,7 @@ final class FeatureTourPageView: NSView {
         let next = Self.button(last ? FeatureTour.doneTitle : FeatureTour.nextTitle, selected: true, target: self,
                                action: #selector(nextClicked))
         next.identifier = NSUserInterfaceItemIdentifier(ID.next)
+        nextButton = next
         // Return pages forward, except where Return belongs to the practice box.
         if page.liveStatus != .practice { next.keyEquivalent = "\r" }
         next.frame.origin = NSPoint(x: L + width - next.frame.width, y: y)
