@@ -50,7 +50,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
     /// Hotkey-rebinding plumbing: the Hotkeys tab arms/cancels capture in the live tap and reports
     /// persisted changes, all routed through the controller (which owns the tap). Wired by AppDelegate.
-    var onBeginHotkeyCapture: ((@escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
+    var onBeginHotkeyCapture: ((@escaping (Bool) -> Void, @escaping (KeySpec) -> Void, @escaping () -> Void) -> Void)?
+    var onWhenHotkeysClear: ((@escaping () -> Void, @escaping () -> Void, @escaping () -> Void) -> Void)?
     var onCancelHotkeyCapture: (() -> Void)?
     var onHotkeysChanged: (() -> Void)?
 
@@ -237,7 +238,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     /// prompt are edited in the same card without leaving the tab.
     private func buildHotkeysContent() -> NSView {
         let v = HotkeysSettingsView(width: contentWidth)
-        v.beginCapture = { [weak self] onCap, onCancel in self?.onBeginHotkeyCapture?(onCap, onCancel) }
+        v.beginCapture = { [weak self] onWait, onCap, onCancel in self?.onBeginHotkeyCapture?(onWait, onCap, onCancel) }
+        v.whenKeysClear = { [weak self] onWait, onCancel, run in self?.onWhenHotkeysClear?(onWait, onCancel, run) }
         v.cancelCapture = { [weak self] in self?.onCancelHotkeyCapture?() }
         v.onChanged = { [weak self] in self?.onHotkeysChanged?() }
         return HotkeysTabView(hotkeys: v, routing: buildModelsPowerContent())
