@@ -19,11 +19,19 @@ final class HotkeyMonitor {
         let onCancel: (() -> Void)?
     }
 
-    /// The live binding map. Swap it (then nothing else) to apply a rebind; reads are lock-free on the
-    /// main thread where the tap callback dispatches.
-    var map = HotkeyMap.defaults() {
-        didSet { if map.wakeup != oldValue.wakeup { resyncWakeupAfterRebind() } }
+    /// The binding map in force. Assign a new one (then nothing else) to apply a rebind; reads are lock-free on
+    /// the main thread where the tap callback dispatches. A map that moves the wakeup waits, and reads still give
+    /// the old one, until the old wakeup is up and no capture is in flight: a wakeup press starts and ends under
+    /// one binding.
+    var map: HotkeyMap {
+        get { liveMap }
+        set {
+            pendingMap = newValue
+            applyPendingMap()
+        }
     }
+    private var liveMap = HotkeyMap.defaults()
+    private var pendingMap: HotkeyMap?
 
     var onRightOptionDown: (() -> Void)?   // wakeup down
     var onRightOptionUp: (() -> Void)?     // wakeup up
@@ -126,13 +134,11 @@ final class HotkeyMonitor {
     /// Set true once a regular-key wakeup's keyDown latched, so autorepeat keyDowns are swallowed
     /// silently and only the first one fires `onRightOptionDown`.
     private var regularWakeupLatched = false
-    /// The keys whose wakeup press was sent on and whose release has not been: modifier device bits, and regular
-    /// keycodes. Each is owed its release whatever the wakeup is bound to by then, so this is separate from
-    /// `wakeupHeld` (the CURRENT wakeup). A press seen only by a capture, or learned on a rebind, is never here.
-    private var owedModifierBits: Int64 = 0
-    private var owedKeys: Set<Int64> = []
-    /// Keys pressed during a capture and not released yet: one of them may be the wakeup it is about to become.
-    private var capturedKeysDown: Set<Int64> = []
+    /// A wakeup press has been sent on and its release has not. A press seen only by a capture (or learned on a
+    /// rebind) sets `wakeupHeld` without sending anything, so its release must send nothing either.
+    private var wakeupDownSent = false
+    /// Regular keys down now (as `currentModifierBits` is for modifiers): one may be the wakeup about to apply.
+    private var keysDown: Set<Int64> = []
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var sawAnyEvent = false
@@ -196,6 +202,7 @@ final class HotkeyMonitor {
         onKeyCaptured = nil
         onCaptureCancelled = nil
         pendingShiftMask = nil
+        applyPendingMap()
     }
 
     // MARK: tap
@@ -209,11 +216,12 @@ final class HotkeyMonitor {
             return Unmanaged.passUnretained(event)
         }
 
-        if type == .keyUp, !SyntheticKeystroke.isOwn(event) {
-            capturedKeysDown.remove(event.getIntegerValueField(.keyboardEventKeycode))
+        if !SyntheticKeystroke.isOwn(event) {
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            if type == .keyDown { keysDown.insert(keyCode) }
+            if type == .keyUp { keysDown.remove(keyCode) }
         }
-        // Before capture: a take must end on its key's release even while Settings is capturing.
-        let releasedOwedKey = sendOwedRelease(type: type, event: event)
+        defer { applyPendingMap() }   // after this event has been handled under the binding it arrived in
 
         // Rebinding capture takes absolute priority so binding a key never starts a dictation.
         if captureActive {
@@ -236,36 +244,16 @@ final class HotkeyMonitor {
                                modifiersClear: true) { return nil }
             let w = map.wakeup
             if !w.isModifier, event.getIntegerValueField(.keyboardEventKeycode) == w.code, wakeupHeld {
-                wakeupHeld = false
-                regularWakeupLatched = false
                 Log.write("wakeup (regular) UP")
+                noteWakeupHeld(false)
                 return nil   // consumed
             }
-            if releasedOwedKey { return nil }   // an old wakeup: its press was consumed, so is its release
             return Unmanaged.passUnretained(event)
         }
         if type == .keyDown {
             return handleKeyDown(event)
         }
         return Unmanaged.passUnretained(event)
-    }
-
-    /// Send the release of a press that was sent on, when its key comes up. True for a regular key's keyUp.
-    private func sendOwedRelease(type: CGEventType, event: CGEvent) -> Bool {
-        guard type == .flagsChanged || type == .keyUp, !SyntheticKeystroke.isOwn(event) else { return false }
-        var releasedKey = false
-        if type == .keyUp {
-            releasedKey = owedKeys.remove(event.getIntegerValueField(.keyboardEventKeycode)) != nil
-            guard releasedKey else { return false }
-        } else {
-            // flagsChanged carries every modifier, so a release lost earlier is caught here too.
-            let lifted = owedModifierBits & ~Int64(bitPattern: UInt64(event.flags.rawValue))
-            guard lifted != 0 else { return false }
-            owedModifierBits &= ~lifted
-        }
-        Log.write("wakeup release sent")
-        fireWakeup(down: false)
-        return releasedKey
     }
 
     private func handleFlagsChanged(_ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -278,12 +266,9 @@ final class HotkeyMonitor {
         if w.isModifier {
             let held = (bits & w.code) != 0
             if held != wakeupHeld {
-                wakeupHeld = held
                 Log.write("wakeup (mod) \(held ? "DOWN" : "UP")")
-                if held {
-                    owedModifierBits |= w.code
-                    fireWakeup(down: true)
-                }
+                noteWakeupHeld(held)
+                if held { fireWakeup(down: true) }
             }
         }
         // Modifier-as-chord: a newly-pressed modifier (other than the wakeup) while the wakeup is held.
@@ -338,7 +323,6 @@ final class HotkeyMonitor {
             if !regularWakeupLatched {
                 regularWakeupLatched = true
                 wakeupHeld = true
-                owedKeys.insert(keyCode)
                 Log.write("wakeup (regular) DOWN")
                 fireWakeup(down: true)
             }
@@ -400,9 +384,8 @@ final class HotkeyMonitor {
         !map.wakeup.isModifier && keyCode == map.wakeup.code
     }
 
-    /// A capture swallows events before the normal handlers, so the wakeup's held state follows them here. State
-    /// only: nothing pressed during a capture starts a dictation or a card gesture (`sendOwedRelease` still ends one
-    /// whose press came before it).
+    /// A capture swallows events before the normal handlers, so the wakeup's held state follows them here. Nothing
+    /// pressed during a capture starts a dictation or a card gesture; one started before it still ends on release.
     private func trackWakeupDuringCapture(type: CGEventType, event: CGEvent) {
         let w = map.wakeup
         if type == .flagsChanged {
@@ -410,19 +393,30 @@ final class HotkeyMonitor {
             return
         }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-        if type == .keyDown { capturedKeysDown.insert(keyCode) }
         if isRegularWakeup(keyCode) { noteWakeupHeld(type == .keyDown) }
     }
 
-    /// The wakeup was rebound: what was held was the old key. Ask again about the new one.
-    private func resyncWakeupAfterRebind() {
-        let w = map.wakeup
-        noteWakeupHeld(w.isModifier ? (currentModifierBits & w.code) != 0 : capturedKeysDown.contains(w.code))
+    /// The current wakeup went down or up. Its release is sent on only if its press was.
+    private func noteWakeupHeld(_ held: Bool) {
+        setWakeupHeld(held)
+        if !held, wakeupDownSent { fireWakeup(down: false) }
     }
 
-    private func noteWakeupHeld(_ held: Bool) {
+    private func setWakeupHeld(_ held: Bool) {
         wakeupHeld = held
         regularWakeupLatched = held && !map.wakeup.isModifier
+    }
+
+    private func applyPendingMap() {
+        guard let next = pendingMap else { return }
+        let movesWakeup = next.wakeup != liveMap.wakeup
+        if movesWakeup, wakeupHeld || captureActive { return }
+        pendingMap = nil
+        liveMap = next
+        guard movesWakeup else { return }
+        // The new wakeup may already be down: held from here, with no press sent.
+        let w = next.wakeup
+        setWakeupHeld(w.isModifier ? (currentModifierBits & w.code) != 0 : keysDown.contains(w.code))
     }
 
     /// Whether the CONFIGURED wakeup is down for a key event carrying `flags`: the one modifier of ViddyDictate's
@@ -510,6 +504,7 @@ final class HotkeyMonitor {
     /// thread, so a press that starts a card gesture is always released into the same gesture).
     /// Internal so the headless controller trace test can drive the routing without a CGEvent tap.
     func fireWakeup(down: Bool) {
+        wakeupDownSent = down
         let toCard = askCardActive
         DispatchQueue.main.async {
             if toCard { down ? self.onAskCardOptionDown?() : self.onAskCardOptionUp?() }

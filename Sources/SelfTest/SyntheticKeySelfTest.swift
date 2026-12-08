@@ -280,6 +280,7 @@ enum SyntheticKeySelfTest {
 
         heldStateRows(reporter)
         owedReleaseRows(reporter)
+        deferredRebindRows(reporter)
         cardKeyWakeupRows(reporter)
 
         print(reporter.summaryLine(prefix: "[synthetic-key-selftest]"))
@@ -470,16 +471,104 @@ enum SyntheticKeySelfTest {
         send(regularInCapture.monitor, .keyUp, code: 42)
         reporter.record("owed-release: a take's regular-key press released during a capture sends its release",
             regularInCapture.log == ["down", "up"])
+    }
+
+    /// A new wakeup applies only once the old one is up and no capture is in flight.
+    private static func deferredRebindRows(_ reporter: SelfTestReporter) {
+        let right: UInt64 = 0x80040
+        let shift = CGEventFlags.maskShift.rawValue | 0x04
+        let shiftKey = KeySpec.modifier(mask: 0x04, label: "right Shift")
+        let backslash = KeySpec.regular(keyCode: 42, label: "\\")
+        let kay = KeySpec.regular(keyCode: 40, label: "K")
 
         let second = Rig()
         send(second.monitor, .flagsChanged, flags: right)
         second.monitor.map.wakeup = backslash
-        send(second.monitor, .keyDown, code: 42, flags: right)
-        send(second.monitor, .keyUp, code: 42, flags: right)
-        let newPair = second.log == ["down", "down", "up"]
+        let newPassed = !send(second.monitor, .keyDown, code: 42, flags: right)
+            && !send(second.monitor, .keyUp, code: 42, flags: right)
+        let oldOnly = second.log == ["down"]
         send(second.monitor, .flagsChanged, flags: 0)
-        reporter.record("owed-release: pressing the new wakeup does not lose the release the old press is owed",
-            newPair && second.log == ["down", "down", "up", "up"])
+        let ended = second.log == ["down", "up"]
+        send(second.monitor, .keyDown, code: 42)
+        send(second.monitor, .keyUp, code: 42)
+        reporter.record("deferred: the new wakeup does nothing while the old one is held, and works after its release",
+            newPassed && oldOnly && ended && second.log == ["down", "up", "down", "up"])
+
+        let overlap = Rig()
+        send(overlap.monitor, .flagsChanged, flags: right)
+        let cancelled = overlap.esc(right)
+        overlap.capture(into: true)
+        send(overlap.monitor, .flagsChanged, flags: right | shift)
+        send(overlap.monitor, .flagsChanged, flags: right)          // Shift captured
+        send(overlap.monitor, .flagsChanged, flags: right | shift)  // and held again, to start a second take
+        let noSecondTake = overlap.log == ["down", "cancel"]
+        send(overlap.monitor, .flagsChanged, flags: shift)
+        let firstReleased = overlap.log == ["down", "cancel", "up"]
+        send(overlap.monitor, .flagsChanged, flags: 0)
+        send(overlap.monitor, .flagsChanged, flags: shift)
+        let started = overlap.log == ["down", "cancel", "up", "down"]
+        send(overlap.monitor, .flagsChanged, flags: 0)
+        reporter.record("deferred: after a cancelled take's key is still held, no later take can be ended by its release",
+            cancelled.cancels == 1 && noSecondTake && firstReleased && started
+                && overlap.log == ["down", "cancel", "up", "down", "up"])
+
+        for (name, old, new) in [("modifier", HotkeyMap.defaultWakeup, backslash), ("regular-key", backslash, shiftKey)] {
+            let rig = Rig(wakeup: old)
+            func press(_ down: Bool) {
+                if old.isModifier { send(rig.monitor, .flagsChanged, flags: down ? right : 0) }
+                else { send(rig.monitor, down ? .keyDown : .keyUp, code: CGKeyCode(old.code)) }
+            }
+            press(true)
+            rig.monitor.map.wakeup = new
+            let waiting = rig.monitor.map.wakeup == old
+            let oldCancels = rig.esc(old.isModifier ? right : 0)
+            press(false)
+            reporter.record("deferred: a rebind during a held \(name) wakeup keeps the old one, then applies at its release",
+                waiting && oldCancels.swallowed && oldCancels.cancels == 1 && rig.monitor.map.wakeup == new
+                    && rig.log == ["down", "cancel", "up"])
+        }
+
+        let idle = Rig()
+        idle.monitor.map.wakeup = backslash
+        let atOnce = idle.monitor.map.wakeup == backslash
+        send(idle.monitor, .keyDown, code: 42)
+        send(idle.monitor, .keyUp, code: 42)
+        reporter.record("deferred: a rebind with nothing held applies immediately",
+            atOnce && idle.log == ["down", "up"])
+
+        let chords = Rig()
+        send(chords.monitor, .flagsChanged, flags: right)
+        var edited = chords.monitor.map
+        edited.assign(.regular(keyCode: 18, label: "1"), to: .command(.cleanupToggle))
+        chords.monitor.map = edited
+        reporter.record("deferred: a change that keeps the wakeup applies immediately even while it is held",
+            chords.monitor.map.key(for: .cleanupToggle).code == 18)
+
+        let reverted = Rig()
+        send(reverted.monitor, .flagsChanged, flags: right)
+        reverted.monitor.map.wakeup = backslash
+        reverted.monitor.map = HotkeyMap.defaults()
+        send(reverted.monitor, .flagsChanged, flags: 0)
+        reporter.record("deferred: a later map replaces the waiting one",
+            reverted.monitor.map.wakeup == HotkeyMap.defaultWakeup)
+
+        let inCapture = Rig()
+        inCapture.capture()
+        inCapture.monitor.map.wakeup = backslash
+        let waitedForCapture = inCapture.monitor.map.wakeup == HotkeyMap.defaultWakeup
+        inCapture.monitor.cancelCapture()
+        reporter.record("deferred: a map set during a capture applies when the capture ends",
+            waitedForCapture && inCapture.monitor.map.wakeup == backslash)
+
+        let alreadyDown = Rig()
+        send(alreadyDown.monitor, .flagsChanged, flags: right)
+        alreadyDown.monitor.map.wakeup = kay
+        send(alreadyDown.monitor, .keyDown, code: 40, flags: right)   // typed: K is not the wakeup yet
+        send(alreadyDown.monitor, .flagsChanged, flags: 0)
+        let repeatTaken = send(alreadyDown.monitor, .keyDown, code: 40)
+        send(alreadyDown.monitor, .keyUp, code: 40)
+        reporter.record("deferred: a new regular wakeup already down when it applies starts nothing by repeating",
+            repeatTaken && alreadyDown.log == ["down", "up"])
     }
 
     /// A rebound wakeup that is also an ask-card key acts as the wakeup on a card.
