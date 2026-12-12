@@ -173,3 +173,12 @@ follows the active capture folder.
 | Right-click actions | MAC-PENDING | Copy image PNG, Copy file path, Show in Finder, Move to Trash and Dismiss act on the item id captured when the menu opened. |
 | Drag staging metadata | MAC-PENDING | Drag uses a staged same-name copy beneath the bundle cache directory; staged byte size and modification time match the source and deadline sidecar is 24 hours from drag. |
 | Mac self-test target | MAC-PENDING | Build both targets and run panel, watcher, capture exclusion, gesture, drag, and Trash checks; Linux parsing does not establish AppKit type checking. |
+| Disable/folder switch with queued callbacks | MAC-PENDING | Rapidly toggle and switch folders during candidate decoding; old watcher generations cannot restore a panel or menu target. |
+| Hover reentry and display binding | MAC-PENDING | Leave/reenter within 0.2 s; old shrink does not run. Move pointer to display B during shrink or change corner; item remains on arrival display A. |
+| Close/Escape and replacement | MAC-PENDING | Hold Close on A while B arrives, release; B remains. Esc acts synchronously on the enlarged item's captured id/token; disable invalidates all panel gestures. |
+| Held second click | MAC-PENDING | Hold the second mouse-down beyond the first click deadline; no Open occurs, release reveals only once. |
+| File replacement during actions | MAC-PENDING | Open A's menu, replace its path with B (also test inode reuse with changed birth date); Open, Reveal, copy, staging and Trash refuse B. |
+| Folder vnode recovery and content polling | MAC-PENDING | Enable with folder missing, then create it; baseline only, later arrivals work. Rename/recreate at same path; vnode reattaches, fresh baseline. Finish a pending write with no directory changes; 0.5 s checks decode it. |
+| Small image and wide image scaling | MAC-PENDING | 32 pt image rests at 72 pt and enlarges to display cap; 1000×500 on 1200×800 reaches 480×240. |
+| Restart drag cleanup | MAC-PENDING | Relaunch one hour after staging; remaining 23-hour cleanup runs without another restart. |
+| Duration and observer ownership | MAC-PENDING | Type 0 with no selected preset: Until I dismiss it is selected. Repeatedly create/release Appearance views; released status labels receive no notifications. |

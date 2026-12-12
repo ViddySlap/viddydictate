@@ -756,13 +756,13 @@ private final class AppearanceSettingsView: NSView {
         else if ScreenshotFolder.lastListingReadable == false { initialFolderStatus = "Can't read the screenshots folder" }
         else if ScreenshotFolder.lastListingReadable == true { initialFolderStatus = "Screenshots folder is readable" }
         else { initialFolderStatus = "Checking screenshots folder…" }
-        let folderStatus = NSTextField(labelWithString: initialFolderStatus)
+        let folderStatus = ScreenshotFolderStatusLabel(labelWithString: initialFolderStatus)
         folderStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-folder-status")
         folderStatus.font = .systemFont(ofSize: 10.5); folderStatus.textColor = .secondaryLabelColor
         folderStatus.frame = NSRect(x: 14, y: 141, width: trayCard.bounds.width - 28, height: 16)
         trayCard.addSubview(folderStatus)
-        NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { note in
-            folderStatus.stringValue = (note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable"
+        folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
+            folderStatus?.stringValue = (note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable"
         }
         frame = NSRect(x: 0, y: 0, width: width, height: trayCard.frame.maxY + 16)
     }
@@ -824,10 +824,13 @@ private final class AppearanceSettingsView: NSView {
 
     @objc private func toggleScreenshotTray(_ sender: NSSwitch) { Settings.screenshotTrayEnabled = sender.state == .on }
     @objc private func screenshotDurationChanged(_ sender: NSComboBox) {
-        if sender.indexOfSelectedItem >= 0 && sender.indexOfSelectedItem < ScreenshotTrayModel.durationPresets.count {
+        if let n = Int(sender.stringValue) { Settings.screenshotTrayDurationSeconds = ScreenshotTrayModel.duration(n) }
+        else if sender.indexOfSelectedItem >= 0 && sender.indexOfSelectedItem < ScreenshotTrayModel.durationPresets.count {
             Settings.screenshotTrayDurationSeconds = ScreenshotTrayModel.durationPresets[sender.indexOfSelectedItem]
-        } else if let n = Int(sender.stringValue), (5...3600).contains(n) { Settings.screenshotTrayDurationSeconds = n }
+        }
         else { Settings.screenshotTrayDurationSeconds = 60 }
+        if let preset=ScreenshotTrayModel.durationPresets.firstIndex(of:Settings.screenshotTrayDurationSeconds) { sender.selectItem(at:preset) }
+        else { sender.stringValue=String(Settings.screenshotTrayDurationSeconds) }
     }
     @objc private func screenshotCornerChanged(_ sender: NSPopUpButton) { if let value = sender.selectedItem?.representedObject as? String { Settings.screenshotTrayCorner = value } }
     @objc private func toggleScreenshotHover(_ sender: NSSwitch) { Settings.screenshotTrayHoverEnlarge = sender.state == .on }
@@ -1101,4 +1104,9 @@ private final class HUDSizePreviewView: NSView {
         capPath.lineWidth = 1
         capPath.stroke()
     }
+}
+
+private final class ScreenshotFolderStatusLabel: NSTextField {
+    var statusObserver: NSObjectProtocol?
+    deinit { if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) } }
 }

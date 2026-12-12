@@ -457,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: FeatureTour.menuTitle, action: #selector(openFeatureTour), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Sticky Notes", action: #selector(openNotes), keyEquivalent: ""))
-        showLatestScreenshotItem.isHidden = !Settings.screenshotTrayEnabled
+        showLatestScreenshotItem.isHidden = true
         menu.addItem(showLatestScreenshotItem)
         openScreenshotsFolderItem.isHidden = !Settings.screenshotTrayEnabled
         menu.addItem(openScreenshotsFolderItem)

@@ -9,10 +9,32 @@ enum ScreenshotTrayModel {
     static func duration(_ value: Int) -> Int { value == 0 || (5...3600).contains(value) ? value : 60 }
     static func corner(_ value: String) -> Corner { Corner(rawValue: value) ?? .lowerRight }
     static func hoverSize(width: Double, height: Double, visibleWidth: Double, visibleHeight: Double) -> Size {
-        let cap = min(480, visibleWidth * 0.4, visibleHeight * 0.4)
-        let scale = min(cap / max(width, height), 1)
+        guard width > 0, height > 0 else { return Size(width:0,height:0) }
+        let scale = min(480 / max(width,height), visibleWidth * 0.4 / width, visibleHeight * 0.4 / height)
         return Size(width: width * scale, height: height * scale)
     }
+    static func restSize(width: Double, height: Double) -> Size {
+        guard width > 0, height > 0 else { return Size(width:0,height:0) }
+        let scale = 72 / max(width,height)
+        return Size(width:width*scale,height:height*scale)
+    }
+    struct FileIdentity: Equatable { let inode: UInt64; let birth: Date }
+    static func fileIdentity(at url: URL, regularOnly: Bool = true) -> FileIdentity? {
+        guard let a=try? FileManager.default.attributesOfItem(atPath:url.path),
+              let kind=a[.type] as? FileAttributeType,
+              kind != .typeSymbolicLink, (!regularOnly || kind == .typeRegular),
+              let inode=a[.systemFileNumber] as? NSNumber, let birth=a[.creationDate] as? Date else { return nil }
+        return FileIdentity(inode:inode.uint64Value,birth:birth)
+    }
+    struct Watermark {
+        private(set) var birth: Date?
+        private(set) var name = ""
+        mutating func admit(birth: Date, name: String) -> Bool {
+            if let old=self.birth, !ScreenshotTrayModel.isNewer(birth:birth,name:name,than:old,oldName:self.name) { return false }
+            self.birth=birth; self.name=name; return true
+        }
+    }
+    static func remainingLifetime(deadline: Date, now: Date) -> TimeInterval { max(0,deadline.timeIntervalSince(now)) }
     static func placement(size: Size, visible: Rect, corner: Corner, inset: Double = 16) -> Rect {
         let x = corner == .lowerLeft || corner == .upperLeft ? visible.x + inset : visible.x + visible.width - size.width - inset
         let y = corner == .lowerLeft || corner == .lowerRight ? visible.y + inset : visible.y + visible.height - size.height - inset
