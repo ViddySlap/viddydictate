@@ -74,7 +74,7 @@ struct KeySpec: Codable, Equatable {
 /// The chord commands (everything tapped while the wakeup is held). The wakeup is NOT in here — it is
 /// the held key, stored separately on the map.
 enum HotkeyCommand: String, CaseIterable, Codable {
-    case lock, cleanupToggle, undo, levelUp, levelDown, cleanupSelection, email, searchLocal, searchGemini, notes, dictionary, bullseyeToggle, history, recentDictations
+    case lock, cleanupToggle, undo, levelUp, levelDown, cleanupSelection, email, searchLocal, searchGemini, notes, dictionary, bullseyeToggle, history, recentDictations, recentClipboard
 
     /// User-facing row label in the Hotkeys table.
     var label: String {
@@ -93,6 +93,7 @@ enum HotkeyCommand: String, CaseIterable, Codable {
         case .bullseyeToggle:   return "Bullseye toggle"
         case .history:          return "History"
         case .recentDictations: return "Recent dictations"
+        case .recentClipboard: return "Recent clipboard"
         }
     }
 
@@ -113,6 +114,7 @@ enum HotkeyCommand: String, CaseIterable, Codable {
         case .bullseyeToggle:   return "Land each dictation where it started (on) or where you are when it ends (off)"
         case .history:          return "Open Settings on the History tab"
         case .recentDictations: return "Pop up the last three dictations"
+        case .recentClipboard: return "Pop up the last five things you copied"
         }
     }
 
@@ -133,12 +135,13 @@ enum HotkeyCommand: String, CaseIterable, Codable {
         case .bullseyeToggle:   return .regular(keyCode: 11, label: "B")
         case .history:          return .regular(keyCode: 4,  label: "⇧H", shift: true)
         case .recentDictations: return .regular(keyCode: 4, label: "H")
+        case .recentClipboard: return .regular(keyCode: 8, label: "C")
         }
     }
 
     /// Display order in the Hotkeys table (matches the design table).
     static let displayOrder: [HotkeyCommand] =
-        [.lock, .cleanupToggle, .undo, .levelUp, .levelDown, .cleanupSelection, .email, .searchLocal, .searchGemini, .notes, .dictionary, .bullseyeToggle, .history, .recentDictations]
+        [.lock, .cleanupToggle, .undo, .levelUp, .levelDown, .cleanupSelection, .email, .searchLocal, .searchGemini, .notes, .dictionary, .bullseyeToggle, .history, .recentDictations, .recentClipboard]
 }
 
 // MARK: - The map
@@ -160,6 +163,19 @@ struct HotkeyMap: Codable, Equatable {
     var wakeup: KeySpec
     /// Keyed by `HotkeyCommand.rawValue` so it round-trips through `Codable` / JSON cleanly.
     var bindings: [String: KeySpec]
+    /// Explicitly unbound commands are distinct from missing keys in legacy saved maps.
+    var unbound: Set<String> = []
+
+    private enum CodingKeys: String, CodingKey { case wakeup, bindings, unbound }
+    init(wakeup: KeySpec, bindings: [String: KeySpec], unbound: Set<String> = []) {
+        self.wakeup = wakeup; self.bindings = bindings; self.unbound = unbound
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wakeup = try c.decode(KeySpec.self, forKey: .wakeup)
+        bindings = try c.decode([String: KeySpec].self, forKey: .bindings)
+        unbound = try c.decodeIfPresent(Set<String>.self, forKey: .unbound) ?? []
+    }
 
     static let defaultWakeup = KeySpec.modifier(mask: 0x40, label: "right ⌥")
 
@@ -167,12 +183,13 @@ struct HotkeyMap: Codable, Equatable {
     static func defaults() -> HotkeyMap {
         var b: [String: KeySpec] = [:]
         for c in HotkeyCommand.allCases { b[c.rawValue] = c.defaultKey }
-        return HotkeyMap(wakeup: HotkeyMap.defaultWakeup, bindings: b)
+        return HotkeyMap(wakeup: HotkeyMap.defaultWakeup, bindings: b, unbound: [])
     }
 
     /// The key currently bound to `command` (falls back to its default if somehow missing).
-    func key(for command: HotkeyCommand) -> KeySpec {
-        bindings[command.rawValue] ?? command.defaultKey
+    func key(for command: HotkeyCommand) -> KeySpec? {
+        if unbound.contains(command.rawValue) { return nil }
+        return bindings[command.rawValue] ?? command.defaultKey
     }
 
     /// The command bound to a regular keycode with a given shift qualifier — an EXACT match on both (the
@@ -182,7 +199,7 @@ struct HotkeyMap: Codable, Equatable {
     /// claimed shift-qualified still fires its plain chord, as it always has).
     func command(forKeyCode keyCode: Int64, shift: Bool) -> HotkeyCommand? {
         for c in HotkeyCommand.allCases {
-            let k = key(for: c)
+            guard let k = key(for: c) else { continue }
             if !k.isModifier && k.code == keyCode && k.shift == shift { return c }
         }
         return nil
@@ -197,7 +214,7 @@ struct HotkeyMap: Codable, Equatable {
     /// The command bound to a modifier mask (the flagsChanged chord path, for a modifier-as-chord).
     func command(forModifierMask mask: Int64) -> HotkeyCommand? {
         for c in HotkeyCommand.allCases {
-            let k = key(for: c)
+            guard let k = key(for: c) else { continue }
             if k.isModifier && k.code == mask { return c }
         }
         return nil
@@ -219,7 +236,7 @@ struct HotkeyMap: Codable, Equatable {
     mutating func assign(_ key: KeySpec, to slot: HotkeySlot) {
         switch slot {
         case .wakeup: wakeup = key
-        case .command(let c): bindings[c.rawValue] = key
+        case .command(let c): bindings[c.rawValue] = key; unbound.remove(c.rawValue)
         }
     }
 
@@ -227,7 +244,7 @@ struct HotkeyMap: Codable, Equatable {
     mutating func restoreDefault(_ slot: HotkeySlot) {
         switch slot {
         case .wakeup: wakeup = HotkeyMap.defaultWakeup
-        case .command(let c): bindings[c.rawValue] = c.defaultKey
+        case .command(let c): bindings[c.rawValue] = c.defaultKey; unbound.remove(c.rawValue)
         }
     }
 
@@ -245,14 +262,20 @@ struct HotkeyMap: Codable, Equatable {
             // A fresh install has no map to swap; the marker is set so a later decode of a map written by an
             // older build is judged on its own merits rather than on this MAC's install state.
             d.set(true, forKey: hSwapDoneKey)
-            return defaults()
+            var fresh = defaults()
+            fresh.upgradeRecentClipboard()
+            return fresh
         }
         // One-time swap FIRST, then back-fill: a pre-slice map that lacks Recent must be swapped (or left alone)
         // before the back-fill decides which chord the missing command gets.
         migrateHSwap(&map, d)
         for c in HotkeyCommand.allCases where map.bindings[c.rawValue] == nil {
+            if c == .recentClipboard { continue }
             map.bindings[c.rawValue] = backfillKey(for: c, in: map)
         }
+        let beforeClipboardUpgrade = map
+        map.upgradeRecentClipboard()
+        if map != beforeClipboardUpgrade { map.save(d) }
         return map
     }
 
@@ -272,7 +295,7 @@ struct HotkeyMap: Codable, Equatable {
         // Another command squatting on either H chord means the user arranged something by hand; never swap.
         let othersHoldH = HotkeyCommand.allCases.contains { c in
             guard c != .history, c != .recentDictations else { return false }
-            let key = map.key(for: c)
+            guard let key = map.key(for: c) else { return false }
             return key == plainH || key == shiftH
         }
         if historyIsOld && recentIsOld && !othersHoldH {
@@ -294,6 +317,27 @@ struct HotkeyMap: Codable, Equatable {
         case .history:          return .regular(keyCode: 4, label: "H")
         case .recentDictations: return .regular(keyCode: 4, label: "⇧H", shift: true)
         default:                return key
+        }
+    }
+
+    /// Upgrade a missing Recent clipboard binding; a wakeup owns its keycode irrespective of Shift,
+    /// while chord owners compare exact Shift-qualified chords. Existing map owners are never moved.
+    mutating func upgradeRecentClipboard(customKeys: [KeySpec] = []) {
+        let id = HotkeyCommand.recentClipboard.rawValue
+        let candidate = HotkeyCommand.recentClipboard.defaultKey
+        if unbound.contains(id) { return }
+        guard bindings[id] == nil || bindings[id] == candidate else { return }
+        let wakeupOwnsCode = !wakeup.isModifier && wakeup.code == candidate.code
+        let builtInOwnsChord = HotkeyCommand.allCases.contains { c in
+            guard c != .recentClipboard, let k = key(for: c) else { return false }
+            return k == candidate
+        }
+        if wakeupOwnsCode || builtInOwnsChord || customKeys.contains(candidate) {
+            bindings.removeValue(forKey: id)
+            unbound.insert(id)
+        } else {
+            bindings[id] = candidate
+            unbound.remove(id)
         }
     }
 

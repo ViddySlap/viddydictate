@@ -77,6 +77,7 @@ final class DictationController {
     let notesDelivery: NotesDeliveryCoordinator
     let callbacks: DictationControllerCallbacks
     private var recentDictationsPanel: RecentDictationsPanel?
+    private var recentClipboardPanel: RecentClipboardPanel?
     private var dictionaryAddPanel: DictionaryAddPanel?
     var target: DictationTarget?
     var targetWasNotesWindow = false
@@ -337,9 +338,12 @@ final class DictationController {
         offers.onActiveChanged = { [weak self] active in self?.hotkey.installOfferActive = active }
         offers.onNotice = { [weak self] message in self?.hud.toast(message) }
         let liveHotkeyMap = HotkeyMap.load()
-        hotkey.map = liveHotkeyMap
-        hud.setHotkeyMap(liveHotkeyMap)
         hotkey.customChords = CustomModeStore.shared.chordSnapshot()
+        var resolvedMap = liveHotkeyMap
+        resolvedMap.upgradeRecentClipboard(customKeys: hotkey.customChords.map(\.spec))
+        if resolvedMap != liveHotkeyMap { resolvedMap.save() }
+        hotkey.map = resolvedMap
+        hud.setHotkeyMap(resolvedMap)
         return hotkey.start()
     }
 
@@ -374,8 +378,6 @@ final class DictationController {
     /// both on the main thread where it dispatches.
     func reloadHotkeys() {
         let liveHotkeyMap = HotkeyMap.load()
-        hotkey.map = liveHotkeyMap
-        hud.setHotkeyMap(liveHotkeyMap)
         CustomModeStore.shared.load()
         if let arm = TransformArmState.shared.armedOneShot,
            arm.lifetime == .persistent,
@@ -386,6 +388,11 @@ final class DictationController {
         }
         hud.setArmedMode(glyph: TransformArmState.shared.armedOneShot?.glyph)
         hotkey.customChords = CustomModeStore.shared.chordSnapshot()
+        var resolvedMap = liveHotkeyMap
+        resolvedMap.upgradeRecentClipboard(customKeys: hotkey.customChords.map(\.spec))
+        if resolvedMap != liveHotkeyMap { resolvedMap.save() }
+        hotkey.map = resolvedMap
+        hud.setHotkeyMap(resolvedMap)
         if state == .idle { note(readyHint) }   // reflect a rebound wakeup in the menubar right away
     }
 
@@ -485,6 +492,7 @@ final class DictationController {
         case .bullseyeToggle:   toggleBullseye()
         case .history:          callbacks.onOpenHistory()
         case .recentDictations: showRecentDictations()
+        case .recentClipboard: showRecentClipboard()
         }
     }
 
@@ -499,6 +507,14 @@ final class DictationController {
             recentDictationsPanel = RecentDictationsPanel(onOpenHistory: callbacks.onOpenHistory)
         }
         recentDictationsPanel?.show()
+    }
+
+    private func showRecentClipboard() {
+        if let panel = recentClipboardPanel, panel.isVisible { panel.dismiss(); return }
+        if recentClipboardPanel == nil {
+            recentClipboardPanel = RecentClipboardPanel(onOpenHistory: callbacks.onOpenHistory)
+        }
+        recentClipboardPanel?.show()
     }
 
     /// Right-Option+D toggles the add-to-dictionary pop-up: a second press closes it. (VDDICT moved the
@@ -540,7 +556,7 @@ final class DictationController {
         armOneShot(
             source: .builtIn(mode),
             descriptor: descriptor,
-            glyph: hotkey.map.key(for: command).keycapGlyph)
+            glyph: hotkey.map.key(for: command)?.keycapGlyph ?? "?")
     }
 
     /// Activate the one universal transform slot. Normal modes arm for this take; opted-in eligible

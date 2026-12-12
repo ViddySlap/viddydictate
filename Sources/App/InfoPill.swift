@@ -122,7 +122,7 @@ final class InfoPillPanel: NSObject {
     /// Refresh the cleanup keycap from the same live map used by the event tap. Called at startup and
     /// after every Settings rebind, so this long-lived panel never keeps its launch-time glyph.
     func setHotkeyMap(_ map: HotkeyMap) {
-        cleanupGlyph = map.key(for: .cleanupToggle).keycapGlyph
+        cleanupGlyph = map.key(for: .cleanupToggle)?.keycapGlyph ?? "?"
         if armedModeGlyph == nil { keycap.glyph = cleanupGlyph }
         keycap.needsDisplay = true
     }

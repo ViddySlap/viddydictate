@@ -126,3 +126,10 @@ still counted as SKIP.
 | `--capture-exclusion-probe <dir> --real-hud --deck off\|on` | gui (opt-in, not run by `verify.sh`) | Over a full-screen yellow backdrop, the real HUD box, info pill and mode badge are captured by `screencapture -x` with the hide switch off, then on with no re-show and the Deck pinned; only the main display is captured and only each overlay's rectangle is kept in `<dir>`, named by Deck setting; the full image lives in a per-capture `viddydictate-capture-probe-*` directory in the temporary directory, removed at once (a killed run can leave it: delete by hand) | Exits non-zero unless every overlay shows with the switch off and, with it on, matches the backdrop (Deck off) or still shows (Deck on); an off-screen, moved or replaced overlay, an unapplied Deck result, a capture over its time limit or refused, or a crop that cannot be written is void |
 | `--ollama-live` | services | A real Ollama: a clean catalog; a model loaded with a 20-second window shows the right expiry in `/api/ps`, unloads, and leaves every model it did not load resident | None; abstains when Ollama is absent, stopped, or has no usable model |
 | `--ollama-transforms-live` | services | One real cleanup and one real email on `gemma4:e4b` with a 20-second window, with no reasoning text in the output, then the model leaves `/api/ps` on its own | None; abstains when Ollama or `gemma4:e4b` is absent, the model is already resident, or the memory guard refuses the load |
+
+### Recent clipboard — MAC-PENDING
+
+On macOS, open the Recent clipboard pop-up and confirm capture exclusion, placement beside the pointer,
+Esc dismissal, click-outside dismissal (including another ViddyDictate window), and that picking a row
+restores that item's clipboard contents and closes the pop-up. Check both empty states: “Nothing copied
+yet.” and “No items that can be copied again.”

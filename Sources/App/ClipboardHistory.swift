@@ -67,8 +67,7 @@ final class ClipboardHistory {
 
     func copyToClipboard(_ entry: Entry) -> Bool {
         guard !entry.snapshot.isEmpty else { return false }
-        SyntheticPasteboard.restore(entry.snapshot)
-        return true
+        return SyntheticPasteboard.restore(entry.snapshot)
     }
 
     private func poll() {

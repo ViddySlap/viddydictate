@@ -62,10 +62,8 @@ enum SyntheticPasteboard {
     }
 
     /// Put a captured snapshot back on the pasteboard, marked (a restore is still the app writing).
-    /// Restoring an empty snapshot clears the pasteboard — the faithful restore of an empty or
-    /// unrestorable clipboard. That bare clear carries no marker (there is no item to stamp), which
-    /// is safe: `ClipboardHistory` never records an empty pasteboard.
-    static func restore(_ snapshot: PasteboardSnapshot, to pasteboard: NSPasteboard = .general) {
+    /// Returns AppKit's write result. An empty snapshot clears the pasteboard and writes no items.
+    @discardableResult static func restore(_ snapshot: PasteboardSnapshot, to pasteboard: NSPasteboard = .general) -> Bool {
         let pbItems = snapshot.items.map { stored -> NSPasteboardItem in
             let item = NSPasteboardItem()
             for value in stored.types {
@@ -75,7 +73,7 @@ enum SyntheticPasteboard {
         }
         pbItems.first?.setData(Data(), forType: markerType)
         pasteboard.clearContents()
-        pasteboard.writeObjects(pbItems)
+        return pasteboard.writeObjects(pbItems)
     }
 
     /// True when the current pasteboard contents were written by the app.

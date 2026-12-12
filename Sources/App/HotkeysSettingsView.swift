@@ -68,7 +68,7 @@ final class HotkeysSettingsView: NSView {
     /// command — P, M, and the two web-search modes — has an LLM route, and since L9 its chord is edited
     /// on that route's card rather than here, beside the model and prompt it shares a hotkey with.
     private let rebindOnlyCore: [HotkeyCommand] = [.lock, .cleanupToggle, .undo, .levelUp, .levelDown, .notes, .dictionary,
-                                                   .bullseyeToggle, .history, .recentDictations]
+                                                   .bullseyeToggle, .history, .recentDictations, .recentClipboard]
 
     /// The hotkey that fires each routed card, keyed by the card's route key. The merged tab reads this
     /// in one direction only: routing asks which hotkey owns a route, never the reverse.
@@ -90,13 +90,16 @@ final class HotkeysSettingsView: NSView {
         subviews.forEach { $0.removeFromSuperview() }
         map = HotkeyMap.load()
         store.load()
+        let loadedMap = map
+        map.upgradeRecentClipboard(customKeys: store.chordSnapshot().map(\.spec))
+        if map != loadedMap { map.save() }
         var y: CGFloat = 16
 
         // LEGEND
         y = header("LEGEND  (hold the wakeup, tap a key)", y: y)
         y = legendRow(key: map.wakeup.label, desc: "Dictation wakeup — hold to dictate", y: y)
         for c in HotkeyCommand.displayOrder {
-            y = legendRow(key: map.key(for: c).label, desc: c.label, y: y)
+            y = legendRow(key: map.key(for: c)?.label ?? "Not set", desc: c.label, y: y)
         }
         for m in visibleCustomModes {
             y = legendRow(key: m.hasChord ? m.chord.label : "—",
@@ -114,7 +117,9 @@ final class HotkeysSettingsView: NSView {
         // CORE KEYS (rebind only)
         y = header("CORE KEYS  (rebind only)", y: y)
         for c in rebindOnlyCore {
-            y = rebindRow(owner: .builtin(c), title: c.label, hint: c.hint, keyLabel: map.key(for: c).label, y: y)
+            let hint = c == .recentClipboard && map.key(for: c) == nil ? "Not set, pick a key" : c.hint
+            y = rebindRow(owner: .builtin(c), title: c.label, hint: hint,
+                          keyLabel: map.key(for: c)?.label ?? "Not set", y: y)
         }
         y += 8
 
@@ -205,7 +210,7 @@ final class HotkeysSettingsView: NSView {
 
         host.addSubview(label("Chord", x: 0, y: y + 6, w: 44, size: 10.5,
                               weight: .regular, color: .secondaryLabelColor))
-        host.addSubview(keycap(owner: owner, label: map.key(for: command).label, x: 48, y: y))
+        host.addSubview(keycap(owner: owner, label: map.key(for: command)?.label ?? "Not set", x: 48, y: y))
         host.addSubview(restoreButton(owner: owner, x: 166, y: y + 1))
         y += 32
 
@@ -474,6 +479,8 @@ final class HotkeysSettingsView: NSView {
         guard let key = stripIdentifierPrefix(sender.identifier, prefix: "hotkey-restore|") else { return }
         restoreWhenKeysClear { [weak self] in
             guard let self else { return }
+            self.store.load()
+            let customKeys = self.store.chordSnapshot().map(\.spec)
             switch key {
             case "wakeup": self.map.restoreDefault(.wakeup)
             default:
@@ -481,6 +488,11 @@ final class HotkeysSettingsView: NSView {
                     self.map.restoreDefault(.command(c))
                 }
             }
+            if key == "builtin:recentClipboard" {
+                self.map.bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
+                self.map.unbound.remove(HotkeyCommand.recentClipboard.rawValue)
+            }
+            self.map.upgradeRecentClipboard(customKeys: customKeys)
             self.map.save()
             self.onChanged?()
             self.onStructuralChange?()
@@ -491,7 +503,11 @@ final class HotkeysSettingsView: NSView {
     @objc private func restoreAll() {
         restoreWhenKeysClear { [weak self] in
             guard let self else { return }
+            self.store.load()
+            let customKeys = self.store.chordSnapshot().map(\.spec)
             self.map = HotkeyMap.defaults()
+            self.map.bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
+            self.map.upgradeRecentClipboard(customKeys: customKeys)
             self.map.save()
             self.clearStatus()
             self.onChanged?()
@@ -536,7 +552,7 @@ final class HotkeysSettingsView: NSView {
     private func currentLabel(_ owner: HotkeyOwner) -> String {
         switch owner {
         case .wakeup:            return map.wakeup.label
-        case .builtin(let c):    return map.key(for: c).label
+        case .builtin(let c):    return map.key(for: c)?.label ?? "Not set"
         case .custom(let id, _): return store.mode(id: id)?.chord.label ?? "set a key"
         }
     }

@@ -751,7 +751,7 @@ final class HUDPanel: NSObject, HUDPresenting {
     /// Refresh both cleanup indicators from the same live binding map used by HotkeyMonitor.
     /// DictationController calls this after loading and after every Settings rebind.
     func setHotkeyMap(_ map: HotkeyMap) {
-        cleanupGlyph = map.key(for: .cleanupToggle).keycapGlyph
+        cleanupGlyph = map.key(for: .cleanupToggle)?.keycapGlyph ?? "?"
         if armedModeGlyph == nil { keycap.glyph = cleanupGlyph }
         keycap.needsDisplay = true
         infoPill.setHotkeyMap(map)

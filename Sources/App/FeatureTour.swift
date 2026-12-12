@@ -122,9 +122,10 @@ enum FeatureTour {
                 "Hold {wakeup} and tap {lock} to latch hands-free; do it again and let go to finish. Hold {wakeup} and tap Esc to cancel.",
                 "Right after a cleanup, cursor unmoved, hold {wakeup} and tap {undo} for your raw words, pasted or copied. In a sticky note, it puts the note back as it was.",
                 "Hold {wakeup} and tap {recentDictations} for your last three takes, or {history} for the History tab.",
+                "Recent clipboard uses {wakeup}+{recentClipboard}.",
             ],
             nonObvious: "The Dictionary teaches Whisper how to spell your names and terms. Hold {wakeup} and tap {dictionary} to add a word or phrase. The full list is on the Dictionary tab in Settings.",
-            commands: [.wakeup, .command(.lock), .command(.undo), .command(.dictionary), .command(.history), .command(.recentDictations)],
+            commands: [.wakeup, .command(.lock), .command(.undo), .command(.dictionary), .command(.history), .command(.recentDictations), .command(.recentClipboard)],
             settingsLink: .dictionary,
             liveStatus: .practice),
         FeatureTourPage(
@@ -262,7 +263,7 @@ enum FeatureTour {
     static func chordLabel(_ slot: HotkeySlot, map: HotkeyMap) -> String {
         switch slot {
         case .wakeup: return map.wakeup.label
-        case .command(let command): return map.key(for: command).label
+        case .command(let command): return map.key(for: command)?.label ?? "Not set. Pick a key in Settings, Hotkeys."
         }
     }
 
@@ -357,7 +358,10 @@ enum FeatureTour {
             return chordItem(id: token(for: slot), label: wakeupRowLabel, holding: [wakeup], tapping: nil,
                              caption: "Hold \(wakeup.label), talk, let go")
         case .command(let command):
-            let key = map.key(for: command)
+            guard let key = map.key(for: command) else {
+                return ChordItem(id: token(for: slot), label: command.label, holds: [], tap: nil,
+                                 talk: false, caption: "Not set. Pick a key in Settings, Hotkeys.", drawable: false)
+            }
             let shifted = !key.isModifier && key.shift
             // The caption says Shift in words, so the label's own Shift glyph would say it twice.
             let name = shifted ? unshiftedLabel(chordLabel(slot, map: map)) : chordLabel(slot, map: map)
