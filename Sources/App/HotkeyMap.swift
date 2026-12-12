@@ -292,7 +292,9 @@ struct HotkeyMap: Codable, Equatable {
         return "Recent clipboard uses \(wakeup.label)+\(key.label)."
     }
 
-    static func shouldDispatchChord(autorepeat: Bool) -> Bool { !autorepeat }
+    static func shouldDispatchChord(_ command: HotkeyCommand, autorepeat: Bool) -> Bool {
+        command != .recentClipboard || !autorepeat
+    }
 
     // MARK: persistence (UserDefaults, parallel to the rest of Settings)
 

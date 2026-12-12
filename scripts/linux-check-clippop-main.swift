@@ -84,7 +84,10 @@ check(HotkeyMap.load(suite, customKeys: [cKey]).key(for: c) == nil, "M6 saved le
 var blankPromptOwner = HotkeyMap.defaults()
 blankPromptOwner.restoreAll(customKeys: [cKey])
 check(blankPromptOwner.key(for: c) == nil, "M9 bound custom owner blocks restore irrespective of dispatchability")
-check(!HotkeyMap.shouldDispatchChord(autorepeat: true) && HotkeyMap.shouldDispatchChord(autorepeat: false), "S2 repeats swallowed, new physical press dispatches")
+check(!HotkeyMap.shouldDispatchChord(c, autorepeat: true) && HotkeyMap.shouldDispatchChord(c, autorepeat: false), "R2 M1 clipboard repeats swallowed, new physical press dispatches")
+check(HotkeyCommand.allCases.filter { $0 != c }.allSatisfy {
+    HotkeyMap.shouldDispatchChord($0, autorepeat: true) && HotkeyMap.shouldDispatchChord($0, autorepeat: false)
+}, "R2 M1 every existing built-in keeps repeat dispatch")
 
 
 struct OwnershipFixture { let key: KeySpec; let prompt: String }
@@ -96,4 +99,4 @@ var unfinishedRestore = HotkeyMap.defaults()
 unfinishedRestore.restoreAll(customKeys: unfinishedKeys)
 check(unfinishedRestore.key(for: c) == nil, "M9 visible unfinished mode survives Restore All")
 
-print("CLIPPOP SELFTEST PASS (24 checks)")
+print("CLIPPOP SELFTEST PASS (25 checks)")

@@ -415,9 +415,9 @@ final class HotkeyMonitor {
         // state is read from the live event because a chord may be SHIFT-QUALIFIED (Option+Shift+N reveal),
         // which is a different binding from the same key unshifted (Option+N).
         if wakeupHeld, let hit = resolveChord(keyCode: keyCode, shiftHeld: event.flags.contains(.maskShift)) {
-            guard HotkeyMap.shouldDispatchChord(autorepeat: autorepeat) else { return nil }
             switch hit {
             case .builtIn(let c):
+                guard HotkeyMap.shouldDispatchChord(c, autorepeat: autorepeat) else { return nil }
                 Log.write("chord (key \(keyCode)) -> \(c.rawValue)")
                 fire(c)
             case .custom(let id):

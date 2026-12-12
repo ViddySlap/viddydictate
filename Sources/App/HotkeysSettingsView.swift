@@ -364,7 +364,7 @@ final class HotkeysSettingsView: NSView {
 
     private func watchForClickAway() {
         stopWatchingForClickAway()
-        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
+        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
             [weak self] event in
             if let self, self.capturing, !self.isOnCapturingButton(event) { self.cancelActiveCapture() }
             return event
@@ -481,17 +481,27 @@ final class HotkeysSettingsView: NSView {
             guard let self else { return }
             self.store.load()
             let customKeys = self.store.ownedChords()
-            switch key {
-            case "wakeup": self.map.restoreDefault(.wakeup, customKeys: customKeys)
-            default:
-                if key.hasPrefix("builtin:"), let c = HotkeyCommand(rawValue: String(key.dropFirst("builtin:".count))) {
-                    self.map.restoreDefault(.command(c), customKeys: customKeys)
-                }
+            let slot: HotkeySlot
+            let owner: HotkeyOwner
+            let candidate: KeySpec
+            if key == "wakeup" {
+                slot = .wakeup; owner = .wakeup; candidate = HotkeyMap.defaultWakeup
+            } else if key.hasPrefix("builtin:"),
+                      let c = HotkeyCommand(rawValue: String(key.dropFirst("builtin:".count))) {
+                slot = .command(c); owner = .builtin(c); candidate = c.defaultKey
+            } else {
+                return
             }
+            let occupiedBy = HotkeyConflicts.owner(of: candidate, in: self.map,
+                                                   custom: self.visibleCustomModes, excluding: owner)
+            let restored = self.map.restoreDefault(slot, customKeys: customKeys)
             self.map.save()
             self.onChanged?()
             self.onStructuralChange?()
             self.rebuild()
+            if !restored, let occupiedBy {
+                self.toast("\"\(candidate.label)\" is already used by \(occupiedBy.label) — pick another")
+            }
         }
     }
 

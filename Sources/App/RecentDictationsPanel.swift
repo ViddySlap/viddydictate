@@ -175,7 +175,7 @@ final class RecentDictationsPanel: NSPanel {
             // Global monitors only observe; they cannot swallow the key.
             if event.keyCode == 53 { self.dismiss() }
         }
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             guard let self, self.isVisible else { return }
             if !self.frame.contains(NSEvent.mouseLocation) { self.dismiss() }
         }

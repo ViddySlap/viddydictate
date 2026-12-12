@@ -139,8 +139,9 @@ yet.” and “No items that can be copied again.”
 | Header, Close, and newest-first rows | MAC-PENDING | Open with 1, 2, and 5 entries; newest is at top, all rows lie below header, Close remains clickable. |
 | Failed clipboard write and retry | MAC-PENDING | Force a write failure; one readable error line sits below all previews, above History; every row remains usable and a successful retry closes. |
 | Eviction while open | MAC-PENDING | Open picker, copy until a displayed history entry is evicted, then pick it; retained displayed snapshot restores, or a write failure leaves the error line visible. |
+| Snapshot release on dismissal | MAC-PENDING | Dismiss picker, clear History, and verify the picker no longer retains displayed entry payloads; reopen shows current History. |
 | Every outside mouse button | MAC-PENDING | Left, right, and middle clicks outside dismiss through local (another ViddyDictate window) and global (another app) monitors; repeat open/dismiss to check cleanup. |
-| Held picker key | MAC-PENDING | Hold wakeup+C through repeat: opens once; release C and press again: closes once. Repeat with a rebound picker key. |
+| Held picker key and existing repeats | MAC-PENDING | Hold wakeup+C through repeat: opens once; release C and press again: closes once. Repeat with a rebound picker key. Level up, Recent dictations, and custom chords still dispatch every repeat as in base. |
 | Unbound tour and ownership | MAC-PENDING | With Input Monitoring denied and a visible custom C mode (including blank prompt), open tour first: plain unbound text, no key animation. |
-| Restore and wakeup conflicts | MAC-PENDING | Undo/wakeup on C survives Restore All; restoring Undo cannot take a rebound clipboard Z; wakeup C rejects Shift+C in either assignment direction. |
+| Restore and wakeup conflicts | MAC-PENDING | Undo/wakeup on C survives Restore All; restoring Undo cannot take a rebound clipboard Z, keeps both bindings visible, and reports that Z is already used by Recent clipboard; wakeup C rejects Shift+C in either assignment direction. |
 | Mac self-test target | MAC-PENDING | Build both targets, including all five repaired SelfTest files; parsing on Linux does not establish AppKit type checking. |

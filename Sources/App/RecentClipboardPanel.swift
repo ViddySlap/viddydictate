@@ -33,7 +33,11 @@ final class RecentClipboardPanel: NSPanel {
         let origin = RecentDictationsPlacement.origin(for: frame.size, pointer: pointer, in: visible)
         setFrameOrigin(origin); orderFrontRegardless(); installMonitors()
     }
-    func dismiss() { removeMonitors(); orderOut(nil) }
+    func dismiss() {
+        removeMonitors()
+        orderOut(nil)
+        displayedEntries.removeAll()
+    }
 
     private func rebuild() {
         let root = RecentClipboardContentView(frame: .zero)
