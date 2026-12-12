@@ -46,8 +46,10 @@ check(restore.key(for: c) == nil && restore.key(for: .undo) == HotkeyCommand.und
 
 var legacy = HotkeyMap.defaults(); legacy.bindings.removeValue(forKey: c.rawValue); legacy.unbound.remove(c.rawValue)
 let legacyJSON = try JSONEncoder().encode(legacy)
-let oldJSON = String(data: legacyJSON, encoding: .utf8)!.replacingOccurrences(of: "\"unbound\":[]", with: "")
-let oldMap = try JSONDecoder().decode(HotkeyMap.self, from: Data(oldJSON.utf8))
+var oldObject = try JSONSerialization.jsonObject(with: legacyJSON) as! [String: Any]
+oldObject.removeValue(forKey: "unbound")
+let oldData = try JSONSerialization.data(withJSONObject: oldObject)
+let oldMap = try JSONDecoder().decode(HotkeyMap.self, from: oldData)
 check(oldMap.unbound.isEmpty && oldMap.bindings[c.rawValue] == nil, "legacy file without entry decodes as missing")
 var upgraded = oldMap; upgraded.upgradeRecentClipboard()
 check(upgraded.key(for: c) == cKey, "legacy missing entry upgrades to C")
