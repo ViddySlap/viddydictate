@@ -146,6 +146,12 @@ final class CustomModeStore {
         modes.first { $0.chord.isModifier && $0.chord.code == mask }
     }
 
+    /// Bound visible modes own their chord even while their prompt is still blank.
+    func ownedChords(stickySkills: [StickySkill] = StickySkillStore.shared.skills) -> [KeySpec] {
+        HotkeyMap.ownedCustomKeys(
+            StickySkillRegistry.hotkeyVisibleModes(modes, skills: stickySkills), chord: { $0.chord })
+    }
+
     /// The chord snapshot the live tap matches against (id + spec), refreshed on every change. Only
     /// dispatchable modes (bound chord + non-blank prompt) are included, so a half-built row is inert.
     func chordSnapshot(stickySkills: [StickySkill] = StickySkillStore.shared.skills)

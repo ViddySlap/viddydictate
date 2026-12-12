@@ -62,13 +62,15 @@ enum FeatureTourKeyboardSelfTest {
         let expected: [String: KeyPlace] = [
             "wakeup": .rightOption, "lock": .space, "cleanupToggle": .slash, "undo": .z, "levelUp": .equal,
             "levelDown": .minus, "cleanupSelection": .p, "email": .m, "searchLocal": .l, "searchGemini": .g,
-            "notes": .n, "dictionary": .d, "bullseyeToggle": .b, "history": .h, "recentDictations": .h,
+            "notes": .n, "dictionary": .d, "bullseyeToggle": .b, "history": .h, "recentDictations": .h, "recentClipboard": .c,
         ]
         let wrong = FeatureTour.builtInSlots.filter { slot in
             let key: KeySpec
             switch slot {
             case .wakeup: key = defaults.wakeup
-            case .command(let command): key = defaults.key(for: command)
+            case .command(let command):
+                guard let bound = defaults.key(for: command) else { return true }
+                key = bound
             }
             let place = K.place(for: key)
             return place == nil || place != expected[FeatureTour.token(for: slot)]

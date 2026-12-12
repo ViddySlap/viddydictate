@@ -206,8 +206,8 @@ enum CleanupSelfTest {
               defs.conflict(of: defs.wakeup, assigningTo: .command(.undo)) == .some(.wakeup))
         var mut = HotkeyMap.defaults()
         mut.assign(.regular(keyCode: 3, label: "F"), to: .command(.undo))
-        check("hotkey assign + restore round-trips", mut.key(for: .undo).code == 3
-              && { mut.restoreDefault(.command(.undo)); return mut.key(for: .undo).code == 6 }())
+        check("hotkey assign + restore round-trips", mut.key(for: .undo)?.code == 3
+              && { mut.restoreDefault(.command(.undo)); return mut.key(for: .undo)?.code == 6 }())
     }
 
     /// Deck microphone wiring (VDMIC). Source-text rows only: none of them makes a network call,

@@ -959,7 +959,7 @@ extension NotesProbe {
         check("land2-shift-n-falls-back-to-notes",
               land2ChordFires(keyCode: 45, shift: true) == .notes
               && land2ChordFires(keyCode: 45, shift: false) == .notes
-              && HotkeyCommand.allCases.filter { HotkeyMap.defaults().key(for: $0).shift } == [.history])
+              && HotkeyCommand.allCases.filter { HotkeyMap.defaults().key(for: $0)?.shift == true } == [.history])
 
         // VDLAND2 row 12: launch clears exactly the two obsolete upgrade keys and never the landing setting.
         let appBody = landBody(appSource, "func applicationDidFinishLaunching(")
@@ -1063,7 +1063,7 @@ extension NotesProbe {
             legacyMap.save(legacyDefaults)
             let loadedLegacy = HotkeyMap.load(legacyDefaults)
             let code4Commands = HotkeyCommand.allCases.filter {
-                let key = loadedLegacy.key(for: $0)
+                guard let key = loadedLegacy.key(for: $0) else { return false }
                 return !key.isModifier && key.code == 4
             }
             check("land-swap-legacy-missing-recent: a legacy map with plain H and no Recent loads swapped, with exactly two commands on code 4",

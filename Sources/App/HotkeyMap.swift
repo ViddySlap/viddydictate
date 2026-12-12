@@ -224,10 +224,10 @@ struct HotkeyMap: Codable, Equatable {
     /// or nil if free. A slot never conflicts with itself (rebinding to the same key is a no-op, not a
     /// conflict). The wakeup and every chord share one namespace — you cannot tap what you hold.
     func conflict(of key: KeySpec, assigningTo slot: HotkeySlot) -> HotkeySlot? {
-        if slot != .wakeup, wakeup == key { return .wakeup }
+        if slot != .wakeup, Self.wakeup(wakeup, owns: key) { return .wakeup }
         for c in HotkeyCommand.allCases {
             if slot == .command(c) { continue }
-            if self.key(for: c) == key { return .command(c) }
+            if let bound = self.key(for: c), slot == .wakeup ? Self.wakeup(key, owns: bound) : bound == key { return .command(c) }
         }
         return nil
     }
@@ -240,13 +240,59 @@ struct HotkeyMap: Codable, Equatable {
         }
     }
 
-    /// Reset one slot to its built-in default.
-    mutating func restoreDefault(_ slot: HotkeySlot) {
-        switch slot {
-        case .wakeup: wakeup = HotkeyMap.defaultWakeup
-        case .command(let c): bindings[c.rawValue] = c.defaultKey; unbound.remove(c.rawValue)
-        }
+    /// Ownership uses bound visible chords; prompt readiness belongs only to dispatch.
+    static func ownedCustomKeys<Mode>(_ modes: [Mode], chord: (Mode) -> KeySpec) -> [KeySpec] {
+        modes.map(chord).filter { $0.isModifier || $0.code >= 0 }
     }
+
+    /// Wakeups consume their physical key before Shift-qualified chord dispatch.
+    static func wakeup(_ wakeup: KeySpec, owns key: KeySpec) -> Bool {
+        wakeup.isModifier == key.isModifier && wakeup.code == key.code
+    }
+
+    /// Restore is a rebind: preserve an existing owner rather than saving duplicate chords.
+    @discardableResult
+    mutating func restoreDefault(_ slot: HotkeySlot, customKeys: [KeySpec] = []) -> Bool {
+        let candidate: KeySpec
+        switch slot {
+        case .wakeup: candidate = Self.defaultWakeup
+        case .command(let c): candidate = c.defaultKey
+        }
+        let occupied = conflict(of: candidate, assigningTo: slot) != nil || customKeys.contains {
+            slot == .wakeup ? Self.wakeup(candidate, owns: $0) : $0 == candidate
+        }
+        if occupied {
+            if slot == .command(.recentClipboard) {
+                bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
+                unbound.insert(HotkeyCommand.recentClipboard.rawValue)
+            }
+            return false
+        }
+        assign(candidate, to: slot)
+        return true
+    }
+
+    /// Capture C owners before resetting defaults; neither a wakeup nor a built-in owner is moved.
+    mutating func restoreAll(customKeys: [KeySpec] = []) {
+        let old = self
+        let candidate = HotkeyCommand.recentClipboard.defaultKey
+        self = Self.defaults()
+        if Self.wakeup(old.wakeup, owns: candidate) { wakeup = old.wakeup }
+        for c in HotkeyCommand.allCases where c != .recentClipboard {
+            if old.key(for: c) == candidate { assign(candidate, to: .command(c)) }
+        }
+        bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
+        upgradeRecentClipboard(customKeys: customKeys)
+    }
+
+    func recentClipboardInstruction() -> String {
+        guard let key = key(for: .recentClipboard) else {
+            return "Not set. Pick a key in Settings, Hotkeys."
+        }
+        return "Recent clipboard uses \(wakeup.label)+\(key.label)."
+    }
+
+    static func shouldDispatchChord(autorepeat: Bool) -> Bool { !autorepeat }
 
     // MARK: persistence (UserDefaults, parallel to the rest of Settings)
 
@@ -256,14 +302,24 @@ struct HotkeyMap: Codable, Equatable {
 
     /// Load the saved map, falling back to defaults (and back-filling any command missing from an
     /// older saved map so a newly-added command always has a key).
-    static func load(_ d: UserDefaults = .standard) -> HotkeyMap {
+    static func load(_ d: UserDefaults = .standard, customKeys suppliedKeys: [KeySpec]? = nil) -> HotkeyMap {
+        let customKeys: [KeySpec]
+        if let suppliedKeys { customKeys = suppliedKeys }
+        else {
+            #if os(macOS)
+            customKeys = CustomModeStore.shared.ownedChords()
+            #else
+            customKeys = []
+            #endif
+        }
         guard let data = d.data(forKey: storeKey),
               var map = try? JSONDecoder().decode(HotkeyMap.self, from: data) else {
             // A fresh install has no map to swap; the marker is set so a later decode of a map written by an
             // older build is judged on its own merits rather than on this MAC's install state.
             d.set(true, forKey: hSwapDoneKey)
             var fresh = defaults()
-            fresh.upgradeRecentClipboard()
+            fresh.upgradeRecentClipboard(customKeys: customKeys)
+            fresh.save(d)
             return fresh
         }
         // One-time swap FIRST, then back-fill: a pre-slice map that lacks Recent must be swapped (or left alone)
@@ -274,7 +330,7 @@ struct HotkeyMap: Codable, Equatable {
             map.bindings[c.rawValue] = backfillKey(for: c, in: map)
         }
         let beforeClipboardUpgrade = map
-        map.upgradeRecentClipboard()
+        map.upgradeRecentClipboard(customKeys: customKeys)
         if map != beforeClipboardUpgrade { map.save(d) }
         return map
     }

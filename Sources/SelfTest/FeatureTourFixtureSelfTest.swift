@@ -176,9 +176,9 @@ enum FeatureTourFixtureSelfTest {
                  wrong.joined(separator: " "))
         let map = remapped(.command(.notes), label: "J")
         r.record("a chord is drawn with the Hotkeys tab's own label",
-                 FeatureTour.chordLabel(.command(.notes), map: map) == map.key(for: .notes).label
+                 FeatureTour.chordLabel(.command(.notes), map: map) == map.key(for: .notes)?.label
                     && FeatureTour.chordLabel(.wakeup, map: map) == map.wakeup.label
-                    && FeatureTour.chordLabel(.command(.bullseyeToggle), map: map) == map.key(for: .bullseyeToggle).label)
+                    && FeatureTour.chordLabel(.command(.bullseyeToggle), map: map) == map.key(for: .bullseyeToggle)?.label)
     }
 
     // MARK: - (c)

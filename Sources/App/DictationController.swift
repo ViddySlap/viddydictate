@@ -340,7 +340,7 @@ final class DictationController {
         let liveHotkeyMap = HotkeyMap.load()
         hotkey.customChords = CustomModeStore.shared.chordSnapshot()
         var resolvedMap = liveHotkeyMap
-        resolvedMap.upgradeRecentClipboard(customKeys: hotkey.customChords.map(\.spec))
+        resolvedMap.upgradeRecentClipboard(customKeys: CustomModeStore.shared.ownedChords())
         if resolvedMap != liveHotkeyMap { resolvedMap.save() }
         hotkey.map = resolvedMap
         hud.setHotkeyMap(resolvedMap)
@@ -389,7 +389,7 @@ final class DictationController {
         hud.setArmedMode(glyph: TransformArmState.shared.armedOneShot?.glyph)
         hotkey.customChords = CustomModeStore.shared.chordSnapshot()
         var resolvedMap = liveHotkeyMap
-        resolvedMap.upgradeRecentClipboard(customKeys: hotkey.customChords.map(\.spec))
+        resolvedMap.upgradeRecentClipboard(customKeys: CustomModeStore.shared.ownedChords())
         if resolvedMap != liveHotkeyMap { resolvedMap.save() }
         hotkey.map = resolvedMap
         hud.setHotkeyMap(resolvedMap)

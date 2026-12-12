@@ -9,6 +9,7 @@ final class RecentClipboardPanel: NSPanel {
     private var localMouse: Any?
     private var globalMouse: Any?
     private var failureLabel: NSTextField?
+    private var displayedEntries: [UUID: ClipboardHistory.Entry] = [:]
     private static let width: CGFloat = 400
     private static let rowHeight: CGFloat = 38
 
@@ -35,7 +36,9 @@ final class RecentClipboardPanel: NSPanel {
     func dismiss() { removeMonitors(); orderOut(nil) }
 
     private func rebuild() {
-        let root = NSView(frame: .zero)
+        let root = RecentClipboardContentView(frame: .zero)
+        failureLabel = nil
+        displayedEntries.removeAll()
         root.wantsLayer = true; root.layer?.backgroundColor = Phosphor.panelBG.cgColor
         root.layer?.cornerRadius = 14; root.layer?.borderWidth = 1
         root.layer?.borderColor = Phosphor.green.withAlphaComponent(0.35).cgColor
@@ -45,39 +48,47 @@ final class RecentClipboardPanel: NSPanel {
                                                                isRestorable: !$0.snapshot.isEmpty) }
         let rows = RecentClipboardModel.rows(input)
         let title = NSTextField(labelWithString: "Recent clipboard")
-        title.frame = NSRect(x: 12, y: 68, width: 270, height: 20)
+        title.frame = NSRect(x: 12, y: 12, width: 270, height: 20)
         title.textColor = Phosphor.green; title.font = .systemFont(ofSize: 13, weight: .semibold)
         root.addSubview(title)
         let close = NSButton(title: "Close", target: self, action: #selector(closeTapped))
         close.bezelStyle = .rounded; close.controlSize = .small
-        close.frame = NSRect(x: 330, y: 66, width: 56, height: 22); root.addSubview(close)
-        var y: CGFloat = 22
+        close.frame = NSRect(x: 330, y: 10, width: 56, height: 22); root.addSubview(close)
+        var y: CGFloat = 42
         if rows.isEmpty {
             let empty = NSTextField(labelWithString: entries.isEmpty ? "Nothing copied yet." : "No items that can be copied again.")
-            empty.frame = NSRect(x: 12, y: 34, width: 376, height: 20); root.addSubview(empty)
-            y = 62
+            empty.frame = NSRect(x: 12, y: 42, width: 376, height: 20); root.addSubview(empty)
+            y = 80
         } else {
             for (index, row) in rows.enumerated() {
                 let button = NSButton(title: row.text, target: self, action: #selector(pick(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier(row.id.uuidString)
                 button.alignment = .left; button.bezelStyle = .rounded; button.lineBreakMode = .byTruncatingTail
                 button.frame = NSRect(x: 12, y: y + CGFloat(index) * Self.rowHeight, width: 376, height: 32)
+                displayedEntries[row.id] = entries.first { $0.id == row.id }
                 root.addSubview(button)
             }
             y += CGFloat(rows.count) * Self.rowHeight
         }
+        let error = NSTextField(labelWithString: "")
+        error.textColor = .systemRed
+        error.frame = NSRect(x: 12, y: y, width: 376, height: 18)
+        root.addSubview(error); failureLabel = error
         let history = NSButton(title: "Open History", target: self, action: #selector(historyTapped))
         history.isBordered = false; history.contentTintColor = Phosphor.green
-        history.frame = NSRect(x: 12, y: 6, width: 110, height: 18); root.addSubview(history)
-        setContentSize(NSSize(width: Self.width, height: max(100, y + 26)))
+        history.frame = NSRect(x: 12, y: y + 24, width: 110, height: 18); root.addSubview(history)
+        setContentSize(NSSize(width: Self.width, height: y + 50))
         root.frame = NSRect(origin: .zero, size: frame.size)
         contentView = root
     }
     @objc private func pick(_ sender: NSButton) {
         guard let raw = sender.identifier?.rawValue, let id = UUID(uuidString: raw),
-              let entry = ClipboardHistory.shared.all().first(where: { $0.id == id }) else { return }
+              let entry = displayedEntries[id] else {
+            failureLabel?.stringValue = "Could not copy that item."
+            return
+        }
         if ClipboardHistory.shared.copyToClipboard(entry) { dismiss() }
-        else { failureLabel?.removeFromSuperview(); let label = NSTextField(labelWithString: "Could not copy that item."); label.textColor = .systemRed; label.frame = NSRect(x: 12, y: 26, width: 376, height: 18); contentView?.addSubview(label); failureLabel = label }
+        else { failureLabel?.stringValue = "Could not copy that item." }
     }
     @objc private func closeTapped() { dismiss() }
     @objc private func historyTapped() { onOpenHistory(); dismiss() }
@@ -90,13 +101,12 @@ final class RecentClipboardPanel: NSPanel {
         globalKey = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 { self?.dismiss() }
         }
-        localMouse = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+        localMouse = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self, self.isVisible else { return event }
-            let point = self.convertPoint(fromScreen: NSEvent.mouseLocation)
             if !self.frame.contains(NSEvent.mouseLocation) { self.dismiss() }
             return event
         }
-        globalMouse = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        globalMouse = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             guard let self, self.isVisible else { return }
             if !self.frame.contains(NSEvent.mouseLocation) { self.dismiss() }
         }
@@ -105,4 +115,9 @@ final class RecentClipboardPanel: NSPanel {
         for monitor in [localKey, globalKey, localMouse, globalMouse].compactMap({ $0 }) { NSEvent.removeMonitor(monitor) }
         localKey = nil; globalKey = nil; localMouse = nil; globalMouse = nil
     }
+}
+
+/// Top-origin coordinates keep the header above newest-first rows and the error/footer below them.
+private final class RecentClipboardContentView: NSView {
+    override var isFlipped: Bool { true }
 }

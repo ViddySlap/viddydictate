@@ -199,16 +199,16 @@ enum HotkeyConflicts {
                       excluding: HotkeyOwner?) -> HotkeyOwner? {
         func skip(_ o: HotkeyOwner) -> Bool { excluding?.isSame(as: o) ?? false }
 
-        if !skip(.wakeup), map.wakeup == key { return .wakeup }
+        if !skip(.wakeup), HotkeyMap.wakeup(map.wakeup, owns: key) { return .wakeup }
         for c in HotkeyCommand.allCases {
             let o = HotkeyOwner.builtin(c)
             if skip(o) { continue }
-            if map.key(for: c) == key { return o }
+            if let bound = map.key(for: c), excluding?.isSame(as: .wakeup) == true ? HotkeyMap.wakeup(key, owns: bound) : bound == key { return o }
         }
         for m in custom {
             let o = HotkeyOwner.custom(id: m.id, name: m.name)
             if skip(o) { continue }
-            if m.chord == key { return o }
+            if excluding?.isSame(as: .wakeup) == true ? HotkeyMap.wakeup(key, owns: m.chord) : m.chord == key { return o }
         }
         return nil
     }

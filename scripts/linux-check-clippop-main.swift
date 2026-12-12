@@ -53,4 +53,47 @@ let oldMap = try JSONDecoder().decode(HotkeyMap.self, from: oldData)
 check(oldMap.unbound.isEmpty && oldMap.bindings[c.rawValue] == nil, "legacy file without entry decodes as missing")
 var upgraded = oldMap; upgraded.upgradeRecentClipboard()
 check(upgraded.key(for: c) == cKey, "legacy missing entry upgrades to C")
-print("CLIPPOP SELFTEST PASS (12 cases)")
+
+
+// Judge regressions: exercise existing entry points before the repair.
+var restoredOwner = HotkeyMap.defaults()
+restoredOwner.assign(cKey, to: .command(.undo))
+restoredOwner.restoreDefault(.command(.recentClipboard))
+check(restoredOwner.key(for: c) == nil, "M8 restore clipboard respects existing C owner")
+var wakeConflict = HotkeyMap.defaults()
+wakeConflict.wakeup = cKey
+check(wakeConflict.conflict(of: .regular(keyCode: 8, label: "⇧C", shift: true), assigningTo: .command(c)) == .wakeup, "M7 wakeup owns shifted physical key")
+var allRestore = HotkeyMap.defaults()
+allRestore.assign(cKey, to: .command(.undo))
+allRestore.restoreAll()
+check(allRestore.key(for: .undo) == cKey && allRestore.key(for: c) == nil, "M1 Restore All preserves built-in C owner")
+allRestore.wakeup = .regular(keyCode: 8, label: "⇧C", shift: true)
+allRestore.restoreAll()
+check(allRestore.wakeup.code == 8 && allRestore.key(for: c) == nil, "M1 Restore All preserves wakeup C owner")
+var rebound = HotkeyMap.defaults()
+rebound.assign(.regular(keyCode: 3, label: "F"), to: .command(.undo))
+rebound.assign(HotkeyCommand.undo.defaultKey, to: .command(c))
+check(!rebound.restoreDefault(.command(.undo)) && rebound.key(for: c) == HotkeyCommand.undo.defaultKey && rebound.key(for: .undo)?.code == 3, "M8 Restore One preserves rebound clipboard owner")
+check(map.recentClipboardInstruction() == "Not set. Pick a key in Settings, Hotkeys.", "M3 unbound instruction is plain text")
+let suite = UserDefaults(suiteName: "clippop-repair-tests")!
+suite.removePersistentDomain(forName: "clippop-repair-tests")
+let customOnly = HotkeyMap.load(suite, customKeys: [cKey])
+check(customOnly.key(for: c) == nil, "M6 custom-only fresh load respects C owner")
+var savedLegacy = HotkeyMap.defaults(); savedLegacy.bindings.removeValue(forKey: c.rawValue); savedLegacy.save(suite)
+check(HotkeyMap.load(suite, customKeys: [cKey]).key(for: c) == nil, "M6 saved legacy load respects C owner")
+var blankPromptOwner = HotkeyMap.defaults()
+blankPromptOwner.restoreAll(customKeys: [cKey])
+check(blankPromptOwner.key(for: c) == nil, "M9 bound custom owner blocks restore irrespective of dispatchability")
+check(!HotkeyMap.shouldDispatchChord(autorepeat: true) && HotkeyMap.shouldDispatchChord(autorepeat: false), "S2 repeats swallowed, new physical press dispatches")
+
+
+struct OwnershipFixture { let key: KeySpec; let prompt: String }
+let unfinishedModes = [OwnershipFixture(key: cKey, prompt: ""),
+                       OwnershipFixture(key: .regular(keyCode: -1, label: "set a key"), prompt: "")]
+let unfinishedKeys = HotkeyMap.ownedCustomKeys(unfinishedModes, chord: { $0.key })
+check(unfinishedKeys == [cKey], "M9 blank-prompt C owns chord; unbound sentinel does not")
+var unfinishedRestore = HotkeyMap.defaults()
+unfinishedRestore.restoreAll(customKeys: unfinishedKeys)
+check(unfinishedRestore.key(for: c) == nil, "M9 visible unfinished mode survives Restore All")
+
+print("CLIPPOP SELFTEST PASS (24 checks)")

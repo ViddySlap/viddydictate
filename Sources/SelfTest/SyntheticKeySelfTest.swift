@@ -538,7 +538,7 @@ enum SyntheticKeySelfTest {
         edited.assign(.regular(keyCode: 18, label: "1"), to: .command(.cleanupToggle))
         chords.monitor.map = edited
         reporter.record("deferred: a change that keeps the wakeup applies immediately even while it is held",
-            chords.monitor.map.key(for: .cleanupToggle).code == 18)
+            chords.monitor.map.key(for: .cleanupToggle)?.code == 18)
     }
 
     /// Recording arms, and a restore runs, only with no key down and no take or card active.

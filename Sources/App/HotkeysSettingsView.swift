@@ -91,7 +91,7 @@ final class HotkeysSettingsView: NSView {
         map = HotkeyMap.load()
         store.load()
         let loadedMap = map
-        map.upgradeRecentClipboard(customKeys: store.chordSnapshot().map(\.spec))
+        map.upgradeRecentClipboard(customKeys: store.ownedChords())
         if map != loadedMap { map.save() }
         var y: CGFloat = 16
 
@@ -364,7 +364,7 @@ final class HotkeysSettingsView: NSView {
 
     private func watchForClickAway() {
         stopWatchingForClickAway()
-        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+        clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) {
             [weak self] event in
             if let self, self.capturing, !self.isOnCapturingButton(event) { self.cancelActiveCapture() }
             return event
@@ -480,19 +480,14 @@ final class HotkeysSettingsView: NSView {
         restoreWhenKeysClear { [weak self] in
             guard let self else { return }
             self.store.load()
-            let customKeys = self.store.chordSnapshot().map(\.spec)
+            let customKeys = self.store.ownedChords()
             switch key {
-            case "wakeup": self.map.restoreDefault(.wakeup)
+            case "wakeup": self.map.restoreDefault(.wakeup, customKeys: customKeys)
             default:
                 if key.hasPrefix("builtin:"), let c = HotkeyCommand(rawValue: String(key.dropFirst("builtin:".count))) {
-                    self.map.restoreDefault(.command(c))
+                    self.map.restoreDefault(.command(c), customKeys: customKeys)
                 }
             }
-            if key == "builtin:recentClipboard" {
-                self.map.bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
-                self.map.unbound.remove(HotkeyCommand.recentClipboard.rawValue)
-            }
-            self.map.upgradeRecentClipboard(customKeys: customKeys)
             self.map.save()
             self.onChanged?()
             self.onStructuralChange?()
@@ -504,10 +499,8 @@ final class HotkeysSettingsView: NSView {
         restoreWhenKeysClear { [weak self] in
             guard let self else { return }
             self.store.load()
-            let customKeys = self.store.chordSnapshot().map(\.spec)
-            self.map = HotkeyMap.defaults()
-            self.map.bindings.removeValue(forKey: HotkeyCommand.recentClipboard.rawValue)
-            self.map.upgradeRecentClipboard(customKeys: customKeys)
+            let customKeys = self.store.ownedChords()
+            self.map.restoreAll(customKeys: customKeys)
             self.map.save()
             self.clearStatus()
             self.onChanged?()

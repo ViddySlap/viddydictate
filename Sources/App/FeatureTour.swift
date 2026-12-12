@@ -283,6 +283,9 @@ enum FeatureTour {
     /// Fill every known placeholder from `map`. An unknown name is left as written, braces and all, so a typo
     /// shows up on screen and in the gate rather than vanishing.
     static func render(_ template: String, map: HotkeyMap) -> String {
+        if template == "Recent clipboard uses {wakeup}+{recentClipboard}." {
+            return map.recentClipboardInstruction()
+        }
         var out = ""
         var rest = template[...]
         while let open = rest.firstIndex(of: "{") {
