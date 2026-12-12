@@ -11,6 +11,15 @@ enum ScreenshotWatcherModel {
     static func accepts(_ name: String) -> Bool { name.range(of: filenamePattern, options: .regularExpression) != nil }
     static func stable(size: UInt64, previousSize: UInt64, stableReads: Int) -> Bool { size > 0 && size == previousSize && stableReads >= 1 }
     static func markHandled(_ id: Identity, in handled: Set<Identity>) -> Set<Identity> { handled.union([id]) }
+    enum Inspection { case deliver, expire, retry }
+    // Decode/stability gets the final say even on the deadline tick.
+    static func inspection(ready: Bool, firstSeen: Date, now: Date) -> Inspection {
+        if ready { return .deliver }
+        return pendingExpired(firstSeen: firstSeen, now: now) ? .expire : .retry
+    }
+    static func shouldDecode(stable: Bool, firstSeen: Date, now: Date) -> Bool {
+        stable || pendingExpired(firstSeen: firstSeen, now: now)
+    }
     static func pendingExpired(firstSeen: Date, now: Date) -> Bool { now.timeIntervalSince(firstSeen) >= 30 }
     static func eligibleFile(isRegular: Bool, isSymlink: Bool) -> Bool { isRegular && !isSymlink }
     static func baseline(_ identities: Set<Identity>) -> (handled: Set<Identity>, pending: Set<Identity>) { (identities, []) }

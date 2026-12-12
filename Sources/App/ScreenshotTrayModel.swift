@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 enum ScreenshotTrayModel {
     enum Corner: String, CaseIterable { case lowerRight, lowerLeft, upperRight, upperLeft }
@@ -19,16 +24,75 @@ enum ScreenshotTrayModel {
         return Size(width:width*scale,height:height*scale)
     }
     struct FileIdentity: Equatable { let inode: UInt64; let birth: Date }
+    // Identity, metadata and bytes belong to this single O_NOFOLLOW open, never a second path lookup.
+    final class OpenFile {
+        let fd: Int32
+        let identity: FileIdentity
+        let size: UInt64
+        let modified: Date
+        init?(url: URL, regularOnly: Bool = true) {
+            let opened = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            guard opened >= 0 else { return nil }
+            var info = stat()
+            guard fstat(opened, &info) == 0,
+                  (regularOnly ? (info.st_mode & S_IFMT) == S_IFREG : (info.st_mode & S_IFMT) == S_IFDIR),
+                  info.st_size >= 0 else { close(opened); return nil }
+            fd = opened
+            identity = Self.identity(info)
+            size = UInt64(info.st_size)
+            modified = Self.modified(info)
+        }
+        deinit { close(fd) }
+        private static func identity(_ info: stat) -> FileIdentity {
+#if canImport(Darwin)
+            let birth = info.st_birthtimespec
+#else
+            let birth = info.st_ctim
+#endif
+            return FileIdentity(inode: UInt64(info.st_ino), birth: Date(timeIntervalSince1970: Double(birth.tv_sec) + Double(birth.tv_nsec) / 1_000_000_000))
+        }
+        private static func modified(_ info: stat) -> Date {
+#if canImport(Darwin)
+            let time = info.st_mtimespec
+#else
+            let time = info.st_mtim
+#endif
+            return Date(timeIntervalSince1970: Double(time.tv_sec) + Double(time.tv_nsec) / 1_000_000_000)
+        }
+        func readData() -> Data? {
+            guard lseek(fd, 0, SEEK_SET) == 0 else { return nil }
+            var data = Data(), buffer = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress!, $0.count) }
+                if count < 0 { if errno == EINTR { continue }; return nil }
+                if count == 0 { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+            var after = stat()
+            guard fstat(fd, &after) == 0, Self.identity(after) == identity,
+                  after.st_size >= 0, UInt64(after.st_size) == size, data.count == size, Self.modified(after) == modified else { return nil }
+            return data
+        }
+    }
     static func fileIdentity(at url: URL, regularOnly: Bool = true) -> FileIdentity? {
-        guard let a=try? FileManager.default.attributesOfItem(atPath:url.path),
-              let kind=a[.type] as? FileAttributeType,
-              kind != .typeSymbolicLink, (!regularOnly || kind == .typeRegular),
-              let inode=a[.systemFileNumber] as? NSNumber, let birth=a[.creationDate] as? Date else { return nil }
-        return FileIdentity(inode:inode.uint64Value,birth:birth)
+        OpenFile(url: url, regularOnly: regularOnly)?.identity
+    }
+    static func folderChanged(previousPath: URL?, path: URL, previousIdentity: FileIdentity?, identity: FileIdentity?) -> Bool {
+        previousPath != path || previousIdentity != identity
+    }
+    struct Clicks {
+        private var previous: UUID?
+        private var time: TimeInterval = 0
+        mutating func down(id: UUID, at now: TimeInterval, interval: TimeInterval) -> Bool {
+            let double = previous == id && now - time >= 0 && now - time <= interval
+            previous = double ? nil : id; time = now
+            return double
+        }
     }
     struct Watermark {
         private(set) var birth: Date?
         private(set) var name = ""
+        mutating func resetForFolderChange() { birth = nil; name = "" }
         mutating func admit(birth: Date, name: String) -> Bool {
             if let old=self.birth, !ScreenshotTrayModel.isNewer(birth:birth,name:name,than:old,oldName:self.name) { return false }
             self.birth=birth; self.name=name; return true

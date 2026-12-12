@@ -7,6 +7,7 @@ final class ScreenshotTrayController {
         let id: UUID
         let url: URL
         let identity: ScreenshotTrayModel.FileIdentity
+        let image: NSImage
         let screen: NSScreen
         var token=UUID()
         var enlarged=false
@@ -20,6 +21,7 @@ final class ScreenshotTrayController {
     private var watermark=ScreenshotTrayModel.Watermark()
     private var observer: NSObjectProtocol?
     private var activeFolder = ScreenshotFolder.resolve()
+    private var configuredFolder = ScreenshotFolder.resolve()
     private var hoverToken=UUID()
     private var lastDuration = Settings.screenshotTrayDurationSeconds
     private var lastCorner = Settings.screenshotTrayCorner
@@ -62,7 +64,7 @@ final class ScreenshotTrayController {
         dispatchPrecondition(condition:.onQueue(.main))
         guard Settings.screenshotTrayEnabled else { stop(); activeFolder=ScreenshotFolder.resolve(); return }
         let resolved=ScreenshotFolder.resolve()
-        if watcher == nil || activeFolder != resolved { installWatcher(at:resolved) }
+        if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
     }
     func showLatest() {
         guard let item=current, valid(item) else { retireCurrent(); return }
@@ -72,11 +74,17 @@ final class ScreenshotTrayController {
     }
     func openFolder() { NSWorkspace.shared.open(activeFolder) }
     private func installWatcher(at url:URL) {
-        stop(); activeFolder=url
+        stop(); configuredFolder=url; activeFolder=url
         let token=generation, w=ScreenshotWatcher(folder:url)
-        w.onImage={ [weak self] url,date,identity in
+        w.onImage={ [weak self] url,date,identity,image in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
-            self.arrived(url:url,date:date,identity:identity)
+            self.arrived(url:url,date:date,identity:identity,image:image)
+        }
+        w.onFolderChange={ [weak self] folder in
+            guard let self, self.generation == token else { return }
+            self.activeFolder=folder
+            self.panel.resetInteractions(); self.retainedItems.removeAll(); self.retireCurrent()
+            self.watermark.resetForFolderChange()
         }
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
@@ -102,11 +110,11 @@ final class ScreenshotTrayController {
         }
         if !Settings.screenshotTrayHoverEnlarge { hoverToken=UUID(); if let item=current { shrink(id:item.id) } }
     }
-    private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity) {
+    private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage) {
         guard Settings.screenshotTrayEnabled, url.deletingLastPathComponent().standardizedFileURL == activeFolder.standardizedFileURL,
-              ScreenshotTrayModel.fileIdentity(at:url) == identity, let screen=screenUnderPointer(),
+              let screen=screenUnderPointer(),
               watermark.admit(birth:date,name:url.lastPathComponent) else { return }
-        let item=LiveItem(id:UUID(),url:url,identity:identity,screen:screen)
+        let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),screen:screen)
         if let old=current { retainedItems[old.id]=old }
         if retainedItems.count > 64, let oldest=retainedItems.keys.first(where:{$0 != current?.id}) { retainedItems.removeValue(forKey:oldest) }
         cancelExpiry(); hoverToken=UUID(); current=item; retainedItems[item.id]=item
@@ -114,7 +122,7 @@ final class ScreenshotTrayController {
     }
     private func valid(_ item:LiveItem) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
     private func frame(_ item:LiveItem) -> NSRect? {
-        guard valid(item), let image=NSImage(contentsOf:item.url) else { return nil }
+        let image=item.image
         let f=item.screen.visibleFrame
         let size = item.enlarged ? ScreenshotTrayModel.hoverSize(width:image.size.width,height:image.size.height,visibleWidth:f.width,visibleHeight:f.height) : ScreenshotTrayModel.restSize(width:image.size.width,height:image.size.height)
         let r=ScreenshotTrayModel.placement(size:size,visible:.init(x:f.minX,y:f.minY,width:f.width,height:f.height),corner:ScreenshotTrayModel.corner(Settings.screenshotTrayCorner))
@@ -122,7 +130,7 @@ final class ScreenshotTrayController {
     }
     private func present(_ item:LiveItem) {
         guard current?.id==item.id, let rect=frame(item) else { return }
-        panel.show(url:item.url,id:item.id,frame:rect); current?.isVisible=true; onAvailabilityChange?(true)
+        panel.show(image:item.image,id:item.id,frame:rect); current?.isVisible=true; onAvailabilityChange?(true)
     }
     private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return NSScreen.screens.first(where:{$0.frame.contains(p)}) ?? NSScreen.main }
     private func scheduleExpiry(id:UUID) {
@@ -165,34 +173,38 @@ final class ScreenshotTrayController {
     }
     private func perform(_ action:String,id:UUID) {
         dispatchPrecondition(condition:.onQueue(.main))
-        guard let item=retainedItems[id] else { return }
+        guard let item=retainedItems[id] else { if action == "drag" { Log.write("screenshot tray: refused drag for retired item") }; return }
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
-        guard valid(item) else { if current?.id == id { retireCurrent() }; retainedItems.removeValue(forKey:id); return }
+        guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; retainedItems.removeValue(forKey:id); return }
         switch action {
         case "open": NSWorkspace.shared.open(item.url)
         case "reveal": NSWorkspace.shared.activateFileViewerSelecting([item.url])
-        case "trash": do { try FileManager.default.trashItem(at:item.url,resultingItemURL:nil); if current?.id == id { retireCurrent() }; retainedItems.removeValue(forKey:id) } catch { Log.write("screenshot tray: could not move item to Trash") }
+        case "trash": do {
+            // Last operation before Trash: recheck the recorded identity. macOS offers no
+            // fd-based Trash API; replacement inside this single trashItem call remains possible.
+            guard valid(item) else { Log.write("screenshot tray: refused Trash for replaced item"); return }
+            try FileManager.default.trashItem(at:item.url,resultingItemURL:nil); if current?.id == id { retireCurrent() }; retainedItems.removeValue(forKey:id) } catch { Log.write("screenshot tray: could not move item to Trash") }
         case "copyPath": SyntheticPasteboard.write(item.url.path)
-        case "copyImage": if let image=NSImage(contentsOf:item.url), let tiff=image.tiffRepresentation, let rep=NSBitmapImageRep(data:tiff), let png=rep.representation(using:.png,properties:[:]), valid(item) { SyntheticPasteboard.writePNG(png) }
+        case "copyImage": if let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity, let data=file.readData(), let image=NSImage(data:data), let tiff=image.tiffRepresentation, let rep=NSBitmapImageRep(data:tiff), let png=rep.representation(using:.png,properties:[:]), valid(item) { SyntheticPasteboard.writePNG(png) }
         case "drag": if let staged=stage(item) { panel.startDragging(staged:staged,id:id) }
         default: break
         }
     }
     private func stage(_ item:LiveItem)->URL? {
-        guard valid(item) else { return nil }
+        guard let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity else { Log.write("screenshot tray: refused drag for missing or replaced item"); return nil }
         let bundle=Bundle.main.bundleIdentifier ?? "com.viddydictate.app", dragID=UUID(), dir=ScreenshotTrayModel.dragDirectory(home:FileManager.default.homeDirectoryForCurrentUser,bundleID:bundle,id:dragID), target=dir.appendingPathComponent(item.url.lastPathComponent), sidecar=dir.appendingPathComponent(".deadline")
         do {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            let before=try FileManager.default.attributesOfItem(atPath:item.url.path), expected=before[.size] as? NSNumber, mtime=before[.modificationDate] as? Date
-            try FileManager.default.copyItem(at:item.url,to:target)
-            let after=try FileManager.default.attributesOfItem(atPath:target)
-            guard valid(item), (after[.size] as? NSNumber)==expected,
-                  let copiedMtime=after[.modificationDate] as? Date, let mtime,
-                  abs(copiedMtime.timeIntervalSince(mtime)) < 0.001 else {
+            guard let data=file.readData() else {
+                try? FileManager.default.removeItem(at:dir); Log.write("screenshot tray: failed to read drag source"); return nil
+            }
+            try data.write(to:target,options:.atomic)
+            try FileManager.default.setAttributes([.modificationDate:file.modified],ofItemAtPath:target.path)
+            guard (try target.resourceValues(forKeys:[.fileSizeKey])).fileSize == data.count else {
                 try? FileManager.default.removeItem(at:dir); Log.write("screenshot tray: failed to stage drag copy"); return nil
             }
             let deadline=ScreenshotTrayModel.sidecarDeadline(Date())
-            let size=(expected?.stringValue ?? "0"), modified=String(mtime.timeIntervalSince1970)
+            let size=String(file.size), modified=String(file.modified.timeIntervalSince1970)
             try "\(deadline.timeIntervalSince1970)\n\(size)\n\(modified)".write(to:sidecar,atomically:true,encoding:.utf8)
             scheduleRemoval(dir:dir,deadline:deadline)
             return target

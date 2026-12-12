@@ -1,6 +1,7 @@
 import Foundation
 
 enum ScreenshotFolder {
+    static func realPath(_ folder: URL) -> URL { folder.resolvingSymlinksInPath().standardizedFileURL }
     static var lastListingReadable: Bool?
     static func resolve(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                         defaults: UserDefaults? = UserDefaults(suiteName: "com.apple.screencapture")) -> URL {

@@ -2,119 +2,161 @@ import AppKit
 import ImageIO
 import Darwin
 
-// All mutable state and callbacks are confined to the main queue, like the controller.
+// Facade and callbacks are main-only. Engine state and all folder I/O live on worker.
 final class ScreenshotWatcher {
-    private var timer: DispatchSourceTimer?
-    private var candidateTimer: DispatchSourceTimer?
-    private var source: DispatchSourceFileSystemObject?
-    private var vnodeToken = UUID()
-    private var watchedIdentity: ScreenshotTrayModel.FileIdentity?
-    private(set) var folder: URL
-    var onImage: ((URL, Date, ScreenshotTrayModel.FileIdentity) -> Void)?
-    var onListing: ((URL, Bool) -> Void)?
-    var onTick: (() -> Void)?
-    private var handled = Set<ScreenshotWatcherModel.Identity>()
-    private var pending: [ScreenshotWatcherModel.Identity: ScreenshotWatcherModel.Candidate] = [:]
-    private var hasBaseline = false
+    private let worker = DispatchQueue(label: "com.viddydictate.screenshot-watch", qos: .utility)
+    private var engine: Engine?
     private var generation = UUID()
+    let folder: URL // configured path; the engine resolves symlinks afresh on every tick
+    var onImage: ((URL, Date, ScreenshotTrayModel.FileIdentity, CGImage) -> Void)?
+    var onListing: ((URL, Bool) -> Void)?
+    var onFolderChange: ((URL) -> Void)?
+    var onTick: (() -> Void)?
     init(folder: URL) { self.folder = folder }
     func start() {
         dispatchPrecondition(condition: .onQueue(.main))
         stop()
         let token = generation
-        refreshVnode()
-        reconcileListing()
-        let t = DispatchSource.makeTimerSource(queue: .main)
-        t.schedule(deadline: .now()+2, repeating: 2)
-        t.setEventHandler { [weak self] in
-            guard let self, self.generation == token else { return }
-            self.onTick?()
-            guard self.generation == token else { return }
-            self.refreshVnode(); self.reconcileListing(); self.inspectPending()
+        let engine = Engine(configured: folder, queue: worker) { [weak self] event in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == token else { return }
+                switch event {
+                case let .image(url, identity, image): self.onImage?(url, identity.birth, identity, image)
+                case let .listing(folder, ok): self.onListing?(folder, ok)
+                case let .folder(folder): self.onFolderChange?(folder)
+                case .tick: self.onTick?()
+                }
+            }
         }
-        timer=t; t.resume()
-        // Child writes do not necessarily change directory metadata.
-        let c = DispatchSource.makeTimerSource(queue: .main)
-        c.schedule(deadline: .now()+0.5, repeating: 0.5)
-        c.setEventHandler { [weak self] in
-            guard let self, self.generation == token else { return }
-            self.inspectPending()
-        }
-        candidateTimer=c; c.resume()
+        self.engine = engine
+        worker.async { engine.start() }
     }
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
-        generation=UUID(); timer?.cancel(); timer=nil; candidateTimer?.cancel(); candidateTimer=nil
-        source?.cancel(); source=nil; watchedIdentity=nil
-        pending.removeAll(); handled.removeAll(); hasBaseline=false
+        generation = UUID()
+        if let old = engine { worker.async { old.stop() } }
+        engine = nil
     }
-    private func listing() -> [URL]? { try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isRegularFileKey,.fileSizeKey,.creationDateKey,.isSymbolicLinkKey], options: [.skipsHiddenFiles]) }
-    private func identity(_ url: URL) -> ScreenshotWatcherModel.Identity? {
-        var s=stat()
-        guard url.withUnsafeFileSystemRepresentation({ path in path.map { lstat($0,&s) } }) == 0 else { return nil }
-        return .init(inode: UInt64(s.st_ino), name: url.lastPathComponent)
+    private enum Event {
+        case image(URL, ScreenshotTrayModel.FileIdentity, CGImage)
+        case listing(URL, Bool)
+        case folder(URL)
+        case tick
     }
-    private func reconcileListing() {
-        guard let rows=listing() else { hasBaseline=false; pending.removeAll(); onListing?(folder,false); return }
-        onListing?(folder,true)
-        let ids=Set(rows.compactMap(identity))
-        handled.formIntersection(ids)
-        if !hasBaseline { handled=ids; pending.removeAll(); hasBaseline=true; return }
-        let live=ids.subtracting(handled)
-        pending=pending.filter { live.contains($0.key) }
-        let now=Date()
-        for url in rows where ScreenshotWatcherModel.accepts(url.lastPathComponent) {
-            guard let id=identity(url), !handled.contains(id), pending[id] == nil,
-                  let v=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey,.creationDateKey]),
-                  ScreenshotWatcherModel.eligibleFile(isRegular: v.isRegularFile == true, isSymlink: v.isSymbolicLink == true),
-                  let size=v.fileSize else { continue }
-            pending[id] = .init(identity:id,birth:v.creationDate ?? now,firstSeen:now,size:UInt64(max(0,size)),stableReads:0,lastRead:now)
+    private final class Engine {
+        let configured: URL
+        let queue: DispatchQueue
+        let emit: (Event) -> Void
+        var folder: URL?
+        var directoryIdentity: ScreenshotTrayModel.FileIdentity?
+        var timer: DispatchSourceTimer?
+        var source: DispatchSourceFileSystemObject?
+        var vnodeToken = UUID()
+        var handled = Set<ScreenshotWatcherModel.Identity>()
+        var pending: [ScreenshotWatcherModel.Identity: ScreenshotWatcherModel.Candidate] = [:]
+        var hasBaseline = false
+        var lastListing = Date.distantPast
+        var running = false
+        init(configured: URL, queue: DispatchQueue, emit: @escaping (Event) -> Void) {
+            self.configured = configured; self.queue = queue; self.emit = emit
         }
-    }
-    private func inspectPending() {
-        guard hasBaseline else { return }
-        let now=Date()
-        for id in Array(pending.keys) {
-            guard var c=pending[id] else { continue }
-            if ScreenshotWatcherModel.pendingExpired(firstSeen:c.firstSeen,now:now) {
-                handled=ScreenshotWatcherModel.markHandled(id, in:handled); pending.removeValue(forKey:id); continue
+        func start() {
+            running = true
+            tick(list: true)
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now()+0.5, repeating: 0.5)
+            timer.setEventHandler { [weak self] in self?.tick(list: false) }
+            self.timer = timer; timer.resume()
+        }
+        func stop() {
+            running = false; timer?.cancel(); timer = nil; source?.cancel(); source = nil
+            vnodeToken = UUID(); pending.removeAll(); handled.removeAll()
+        }
+        func tick(list: Bool) {
+            guard running else { return }
+            emit(.tick)
+            let resolved = ScreenshotFolder.realPath(configured)
+            let opened = ScreenshotTrayModel.OpenFile(url: resolved, regularOnly: false)
+            let changed = ScreenshotTrayModel.folderChanged(previousPath: folder, path: resolved, previousIdentity: directoryIdentity, identity: opened?.identity)
+            if changed {
+                source?.cancel(); source = nil; vnodeToken = UUID()
+                folder = resolved; directoryIdentity = opened?.identity
+                hasBaseline = false; handled.removeAll(); pending.removeAll()
+                emit(.folder(resolved))
             }
-            let url=folder.appendingPathComponent(id.name)
-            guard identity(url) == id,
-                  let v=try? url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
-                  ScreenshotWatcherModel.eligibleFile(isRegular:v.isRegularFile == true,isSymlink:v.isSymbolicLink == true), let bytes=v.fileSize else { continue }
-            let size=UInt64(max(0,bytes))
-            if size != c.size { c.size=size; c.stableReads=0; c.lastRead=now; pending[id]=c; continue }
-            guard now.timeIntervalSince(c.lastRead) >= 0.5 else { continue }
-            c.stableReads += 1; c.lastRead=now
-            if size > 0, let fileID=ScreenshotTrayModel.fileIdentity(at:url),
-               let src=CGImageSourceCreateWithURL(url as CFURL,nil), CGImageSourceCreateImageAtIndex(src,0,nil) != nil,
-               ScreenshotTrayModel.fileIdentity(at:url) == fileID {
-                handled.insert(id); pending.removeValue(forKey:id); onImage?(url,c.birth,fileID)
-            } else { pending[id]=c }
+            if source == nil, let opened { attach(opened: opened) }
+            if changed || list || !hasBaseline || Date().timeIntervalSince(lastListing) >= 2 { reconcileListing() }
+            // Always inspect, including child writes that emit no directory event.
+            inspectPending()
         }
-    }
-    private func refreshVnode() {
-        let identity=ScreenshotTrayModel.fileIdentity(at:folder, regularOnly:false)
-        let replacing = watchedIdentity != nil && identity != watchedIdentity
-        guard source == nil || identity != watchedIdentity else { return }
-        source?.cancel(); source=nil; watchedIdentity=nil
-        if replacing { onListing?(folder,false) }
-        // Replacement at the same path is a new folder and must get a fresh baseline.
-        hasBaseline=false; pending.removeAll(); handled.removeAll()
-        let fd=open(folder.path,O_EVTONLY); guard fd>=0 else{return}
-        let token=generation, watchToken=UUID()
-        vnodeToken=watchToken
-        let s=DispatchSource.makeFileSystemObjectSource(fileDescriptor:fd,eventMask:[.write,.rename,.delete],queue:.main)
-        s.setEventHandler { [weak self] in
-            guard let self, self.generation == token, self.vnodeToken == watchToken else { return }
-            if let flags=self.source?.data, !flags.intersection([.rename,.delete]).isEmpty {
-                self.source?.cancel(); self.source=nil; self.watchedIdentity=nil
-                self.onListing?(self.folder,false)
-                self.hasBaseline=false; self.pending.removeAll(); self.handled.removeAll()
+        func attach(opened: ScreenshotTrayModel.OpenFile) {
+            // Duplicate the already identity-checked directory fd, never reopen its pathname.
+            let fd = dup(opened.fd)
+            guard fd >= 0 else { return }
+            let token = UUID(); vnodeToken = token
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write,.rename,.delete], queue: queue)
+            source.setEventHandler { [weak self] in
+                guard let self, self.running, self.vnodeToken == token else { return }
+                self.tick(list: true)
             }
-            self.refreshVnode(); self.reconcileListing(); self.inspectPending()
+            source.setCancelHandler { close(fd) }
+            self.source = source; source.resume()
         }
-        s.setCancelHandler { close(fd) }; source=s; watchedIdentity=identity; s.resume()
+        func reconcileListing() {
+            guard let folder else { return }
+            lastListing = Date()
+            guard let rows = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+                hasBaseline = false; pending.removeAll(); emit(.listing(folder, false)); return
+            }
+            // Open each entry once: inode, birth and initial size come from that fd.
+            let entries = rows.compactMap { url -> (URL, ScreenshotTrayModel.FileIdentity, UInt64)? in
+                guard let file = ScreenshotTrayModel.OpenFile(url: url) else { return nil }
+                return (url, file.identity, file.size)
+            }
+            let ids = Set(entries.map { ScreenshotWatcherModel.Identity(inode: $0.1.inode, name: $0.0.lastPathComponent) })
+            emit(.listing(folder, true))
+            handled.formIntersection(ids)
+            if !hasBaseline { handled = ids; pending.removeAll(); hasBaseline = true; return }
+            let live = ids.subtracting(handled)
+            pending = pending.filter { live.contains($0.key) }
+            let now = Date()
+            for (url, identity, size) in entries where ScreenshotWatcherModel.accepts(url.lastPathComponent) {
+                let id = ScreenshotWatcherModel.Identity(inode: identity.inode, name: url.lastPathComponent)
+                guard !handled.contains(id), pending[id] == nil else { continue }
+                pending[id] = .init(identity: id, birth: identity.birth, firstSeen: now, size: size, stableReads: 0, lastRead: now)
+            }
+        }
+        func inspectPending() {
+            guard hasBaseline, let folder else { return }
+            let now = Date()
+            for id in Array(pending.keys) {
+                guard var candidate = pending[id] else { continue }
+                let url = folder.appendingPathComponent(id.name)
+                var decoded: CGImage?
+                var identity: ScreenshotTrayModel.FileIdentity?
+                if let file = ScreenshotTrayModel.OpenFile(url: url), file.identity.inode == id.inode, file.identity.birth == candidate.birth {
+                    identity = file.identity
+                    let stable = file.size > 0 && file.size == candidate.size && now.timeIntervalSince(candidate.lastRead) >= 0.5
+                    if file.size != candidate.size {
+                        candidate.size = file.size; candidate.stableReads = 0; candidate.lastRead = now
+                    } else if stable { candidate.stableReads += 1 }
+                    // Always attempt the final decode before expiry, even if size just changed.
+                    // A final successful decode still cannot bypass the two-size-observation rule.
+                    if ScreenshotWatcherModel.shouldDecode(stable: stable, firstSeen: candidate.firstSeen, now: now),
+                       let data = file.readData(),
+                       let source = CGImageSourceCreateWithData(data as CFData, nil) {
+                        let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                        if stable { decoded = image }
+                    }
+                }
+                switch ScreenshotWatcherModel.inspection(ready: decoded != nil, firstSeen: candidate.firstSeen, now: now) {
+                case .deliver:
+                    handled.insert(id); pending.removeValue(forKey: id)
+                    if let identity, let decoded { emit(.image(url, identity, decoded)) }
+                case .expire: handled.insert(id); pending.removeValue(forKey: id)
+                case .retry: pending[id] = candidate
+                }
+            }
+        }
     }
 }
