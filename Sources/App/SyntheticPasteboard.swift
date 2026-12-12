@@ -49,6 +49,16 @@ enum SyntheticPasteboard {
         pasteboard.writeObjects([item])
     }
 
+    /// Replace the pasteboard with PNG image data and the same private marker used by every other
+    /// app-authored write, so tray copies never enter ClipboardHistory.
+    @discardableResult static func writePNG(_ data: Data, to pasteboard: NSPasteboard = .general) -> Bool {
+        let item = NSPasteboardItem()
+        item.setData(data, forType: .png)
+        item.setData(Data(), forType: markerType)
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
+    }
+
     /// Replace the pasteboard with file URLs, preserving NSURL's native representations while
     /// stamping the synthetic marker on every item.
     static func writeURLs(_ urls: [URL], to pasteboard: NSPasteboard = .general) {

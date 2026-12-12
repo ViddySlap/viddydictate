@@ -165,4 +165,11 @@ follows the active capture folder.
 | Gestures and clipboard markers | MAC-PENDING | Single/double click do not both fire; context actions work; image/path writes use SyntheticPasteboard and do not enter History. |
 | Drag-copy staging and deadline | MAC-PENDING | Receiver gets staged copy; failed/partial staging starts no drag; sidecar expiry is honored at 24 hours and by launch sweep. |
 | Folder change and menu availability | MAC-PENDING | New folder takes fresh baseline and retires old item; Show latest visibility follows eligible item; Open folder follows active folder. |
+| Small floating panel and Close | MAC-PENDING | Tray is borderless, floating, non-activating and capture-excluded; thumbnail longest side is 72 pt, Close appears on hover and dismisses only the captured item id. |
+| Hover enlargement | MAC-PENDING | Pointer rest of 0.15 s enlarges in place, anchored to selected corner; dimensions stay within 480 pt and 40% of visibleFrame; leaving shrinks after 0.2 s. |
+| Enlargement motion and expiry pause | MAC-PENDING | Growth is 0.12 s unless Reduce Motion is enabled; expiry pauses while enlarged and restarts for the full configured duration after shrink. |
+| Tracking and fixed Escape | MAC-PENDING | Hover tracking uses activeAlways while another app is frontmost; tray never takes focus; Esc dismisses the enlarged tray. |
+| Single and double click | MAC-PENDING | Single click opens after the system double-click interval; double click reveals in Finder without also opening the file. Replacement during the delay does not redirect the action. |
+| Right-click actions | MAC-PENDING | Copy image PNG, Copy file path, Show in Finder, Move to Trash and Dismiss act on the item id captured when the menu opened. |
+| Drag staging metadata | MAC-PENDING | Drag uses a staged same-name copy beneath the bundle cache directory; staged byte size and modification time match the source and deadline sidecar is 24 hours from drag. |
 | Mac self-test target | MAC-PENDING | Build both targets and run panel, watcher, capture exclusion, gesture, drag, and Trash checks; Linux parsing does not establish AppKit type checking. |

@@ -7,9 +7,11 @@ enum ScreenshotWatcherModel {
         let name: String
         static func < (a: Self, b: Self) -> Bool { a.inode == b.inode ? a.name < b.name : a.inode < b.inode }
     }
-    struct Candidate { let identity: Identity; let birth: Date; let firstSeen: Date; var size: UInt64; var stableReads: Int }
+    struct Candidate { let identity: Identity; let birth: Date; let firstSeen: Date; var size: UInt64; var stableReads: Int; var lastRead: Date }
     static func accepts(_ name: String) -> Bool { name.range(of: filenamePattern, options: .regularExpression) != nil }
     static func stable(size: UInt64, previousSize: UInt64, stableReads: Int) -> Bool { size > 0 && size == previousSize && stableReads >= 1 }
+    static func pendingExpired(firstSeen: Date, now: Date) -> Bool { now.timeIntervalSince(firstSeen) >= 30 }
+    static func eligibleFile(isRegular: Bool, isSymlink: Bool) -> Bool { isRegular && !isSymlink }
     static func baseline(_ identities: Set<Identity>) -> (handled: Set<Identity>, pending: Set<Identity>) { (identities, []) }
     static func reconcile(existing: Set<Identity>, handled: Set<Identity>, pending: Set<Identity>) -> (handled: Set<Identity>, pending: Set<Identity>) {
         let live = existing.subtracting(handled)

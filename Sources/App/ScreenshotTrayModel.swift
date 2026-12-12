@@ -24,4 +24,10 @@ enum ScreenshotTrayModel {
     static func sidecarDeadline(_ start: Date) -> Date { start.addingTimeInterval(24 * 3600) }
     static func expired(deadline: Date, now: Date) -> Bool { deadline <= now }
     static func showLatestAvailable(_ enabled: Bool, _ itemExists: Bool) -> Bool { enabled && itemExists }
+    static func isNewer(birth: Date, name: String, than oldBirth: Date, oldName: String) -> Bool {
+        birth == oldBirth ? name > oldName : birth > oldBirth
+    }
+    static func expiryIsCurrent(itemID: UUID, expectedID: UUID, token: UUID, expectedToken: UUID) -> Bool {
+        itemID == expectedID && token == expectedToken
+    }
 }
