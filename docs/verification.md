@@ -145,3 +145,24 @@ yet.” and “No items that can be copied again.”
 | Unbound tour and ownership | MAC-PENDING | With Input Monitoring denied and a visible custom C mode (including blank prompt), open tour first: plain unbound text, no key animation. |
 | Restore and wakeup conflicts | MAC-PENDING | Undo/wakeup on C survives Restore All; restoring Undo cannot take a rebound clipboard Z, keeps both bindings visible, and reports that Z is already used by Recent clipboard; wakeup C rejects Shift+C in either assignment direction. |
 | Mac self-test target | MAC-PENDING | Build both targets, including all five repaired SelfTest files; parsing on Linux does not establish AppKit type checking. |
+
+### Screenshot tray (slice 2) — MAC-PENDING
+
+On macOS, enable the screenshot tray in Appearance and verify the screenshot-folder permission/status,
+arrival stability and ImageIO filtering, latest-wins behavior, display/corner placement, no-focus behavior,
+CaptureExclusion behavior, hover enlargement and timer pause/resume, single/double/right-click gestures,
+marked clipboard writes, and drag-copy delivery. Confirm the staged copy remains available for 24 hours,
+its sidecar deadline controls launch cleanup, failed staging never starts a drag, moving an item to Trash
+retires Show latest screenshot, folder changes retire the old item/watch, and Open screenshots folder
+follows the active capture folder.
+
+| Slice 2 check | State | Required Mac evidence |
+| --- | --- | --- |
+| Folder permission, baseline, and recovery | MAC-PENDING | Denied/unavailable folder stays idle; first successful listing is only a baseline; a later arrival appears once. |
+| File acceptance and stability | MAC-PENDING | Accepted PNG/JPEG/HEIC/TIFF names show only after stable nonzero bytes and ImageIO decode; rejected names, symlinks, directories, and undecodable data stay untouched. |
+| Latest wins and timer tokens | MAC-PENDING | Newest birth date then name wins; replacement resets duration; old timer cannot hide replacement; duration changes apply live. |
+| Placement, hover, and capture exclusion | MAC-PENDING | All four corners remain inside visibleFrame; correct display follows pointer; hover enlargement caps and animates, pauses expiry, and registers with CaptureExclusion including Deck exception. |
+| Gestures and clipboard markers | MAC-PENDING | Single/double click do not both fire; context actions work; image/path writes use SyntheticPasteboard and do not enter History. |
+| Drag-copy staging and deadline | MAC-PENDING | Receiver gets staged copy; failed/partial staging starts no drag; sidecar expiry is honored at 24 hours and by launch sweep. |
+| Folder change and menu availability | MAC-PENDING | New folder takes fresh baseline and retires old item; Show latest visibility follows eligible item; Open folder follows active folder. |
+| Mac self-test target | MAC-PENDING | Build both targets and run panel, watcher, capture exclusion, gesture, drag, and Trash checks; Linux parsing does not establish AppKit type checking. |

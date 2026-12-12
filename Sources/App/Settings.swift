@@ -103,6 +103,10 @@ enum Settings {
         static let retainDictationAudio = "retainDictationAudio"
         // Hide the HUD-type windows from screenshots and recordings (VDHIDE). Read by `CaptureExclusion`.
         static let hideHUDFromCapture = "hideHUDFromCapture"  // Bool, default false
+        static let screenshotTrayEnabled = "screenshotTrayEnabled"
+        static let screenshotTrayDurationSeconds = "screenshotTrayDurationSeconds"
+        static let screenshotTrayCorner = "screenshotTrayCorner"
+        static let screenshotTrayHoverEnlarge = "screenshotTrayHoverEnlarge"
         // Provider onboarding (Public V1 spec W4). Records that a text provider has been signed in at least
         // once, which is what makes the first-run window first-run-only: it appears before a user has ever had
         // a provider and never again after. NOT a "we showed it" flag - a user who dismisses it and then signs
@@ -198,6 +202,10 @@ enum Settings {
         static let keepFullHistory = false   // L4: opt-in and off by default
         static let retainDictationAudio = true
         static let hideHUDFromCapture = false   // opt-in: nothing changes until switched on
+        static let screenshotTrayEnabled = false
+        static let screenshotTrayDurationSeconds = 60
+        static let screenshotTrayCorner = "lowerRight"
+        static let screenshotTrayHoverEnlarge = true
         static let providerOnboardingSatisfied = false   // a fresh install has never had a provider
         static let featureTourSeen = false               // a fresh install has not seen the tour
         static let featureTourLaunchClassified = false   // nor has any launch classified it yet
@@ -274,6 +282,10 @@ enum Settings {
             K.keepFullHistory: Defaults.keepFullHistory,
             K.retainDictationAudio: Defaults.retainDictationAudio,
             K.hideHUDFromCapture: Defaults.hideHUDFromCapture,
+            K.screenshotTrayEnabled: Defaults.screenshotTrayEnabled,
+            K.screenshotTrayDurationSeconds: Defaults.screenshotTrayDurationSeconds,
+            K.screenshotTrayCorner: Defaults.screenshotTrayCorner,
+            K.screenshotTrayHoverEnlarge: Defaults.screenshotTrayHoverEnlarge,
             K.providerOnboardingSatisfied: Defaults.providerOnboardingSatisfied,
             K.featureTourSeen: Defaults.featureTourSeen,
             K.featureTourLaunchClassified: Defaults.featureTourLaunchClassified,
@@ -575,6 +587,14 @@ enum Settings {
         get { d.bool(forKey: K.hideHUDFromCapture) }
         set { d.set(newValue, forKey: K.hideHUDFromCapture); notify() }
     }
+
+    static var screenshotTrayEnabled: Bool { get { d.bool(forKey: K.screenshotTrayEnabled) } set { d.set(newValue, forKey: K.screenshotTrayEnabled); notify() } }
+    static var screenshotTrayDurationSeconds: Int {
+        get { ScreenshotTrayModel.duration(d.integer(forKey: K.screenshotTrayDurationSeconds)) }
+        set { d.set(ScreenshotTrayModel.duration(newValue), forKey: K.screenshotTrayDurationSeconds); notify() }
+    }
+    static var screenshotTrayCorner: String { get { ScreenshotTrayModel.corner(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.corner(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
+    static var screenshotTrayHoverEnlarge: Bool { get { d.bool(forKey: K.screenshotTrayHoverEnlarge) } set { d.set(newValue, forKey: K.screenshotTrayHoverEnlarge); notify() } }
 
     /// Whether a text provider has ever been signed in on this machine. Written the first time a measurement
     /// finds one; read at launch to decide whether first-run onboarding appears at all. Not a model

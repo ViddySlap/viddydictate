@@ -2,6 +2,10 @@ import Cocoa
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
+    private lazy var screenshotTray = ScreenshotTrayController()
+    private let showLatestScreenshotItem = NSMenuItem(title: "Show latest screenshot", action: #selector(showLatestScreenshot), keyEquivalent: "")
+    private let openScreenshotsFolderItem = NSMenuItem(title: "Open screenshots folder", action: #selector(openScreenshotsFolder), keyEquivalent: "")
+    private var screenshotMenuSettingsObserver: NSObjectProtocol?
     private let statusLabel = NSMenuItem(title: "Dictation: starting…", action: nil, keyEquivalent: "")
     private let cleanupLabel = NSMenuItem(title: "Cleanup mode: OFF", action: nil, keyEquivalent: "")
     private let pathClassifier = PathClassifier()
@@ -167,6 +171,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenu()
         setupEditMenu()
         _ = controller   // Force the lazy required-callback graph before any controller-dependent setup.
+        screenshotTray.onAvailabilityChange = { [weak self] available in self?.showLatestScreenshotItem.isHidden = !available || !Settings.screenshotTrayEnabled }
+        screenshotMenuSettingsObserver = NotificationCenter.default.addObserver(forName: Settings.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.openScreenshotsFolderItem.isHidden = !Settings.screenshotTrayEnabled
+            if !Settings.screenshotTrayEnabled { self?.showLatestScreenshotItem.isHidden = true }
+        }
+        screenshotTray.start()
         // B17: "Set up Claude" / "Set up Codex" at the point of use open the SAME guided window the first
         // run and the Setup tab drive, narrowed to the provider the user asked about. Wired here rather
         // than inside `onboardingWC`'s own initialiser, which would only ever run if something else had
@@ -447,12 +457,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         menu.addItem(NSMenuItem(title: FeatureTour.menuTitle, action: #selector(openFeatureTour), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Sticky Notes", action: #selector(openNotes), keyEquivalent: ""))
+        showLatestScreenshotItem.isHidden = !Settings.screenshotTrayEnabled
+        menu.addItem(showLatestScreenshotItem)
+        openScreenshotsFolderItem.isHidden = !Settings.screenshotTrayEnabled
+        menu.addItem(openScreenshotsFolderItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit ViddyDictate", action: #selector(quit), keyEquivalent: "q"))
         for item in menu.items where item.action != nil { item.target = self }
         statusItem.menu = menu
 
     }
+
+    @objc private func showLatestScreenshot() { screenshotTray.showLatest() }
+    @objc private func openScreenshotsFolder() { screenshotTray.openFolder() }
 
     /// Install an application Edit menu so text fields get the standard editing shortcuts.
     /// An accessory (menu-bar-only) app has no main menu by default, so Cmd+V / C / X / A / Z have no

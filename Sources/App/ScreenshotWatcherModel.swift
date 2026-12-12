@@ -1,0 +1,21 @@
+import Foundation
+
+enum ScreenshotWatcherModel {
+    static let filenamePattern = #"^Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:png|jpg|jpeg|heic|tiff)$"#
+    struct Identity: Hashable, Comparable {
+        let inode: UInt64
+        let name: String
+        static func < (a: Self, b: Self) -> Bool { a.inode == b.inode ? a.name < b.name : a.inode < b.inode }
+    }
+    struct Candidate { let identity: Identity; let birth: Date; let firstSeen: Date; var size: UInt64; var stableReads: Int }
+    static func accepts(_ name: String) -> Bool { name.range(of: filenamePattern, options: .regularExpression) != nil }
+    static func stable(size: UInt64, previousSize: UInt64, stableReads: Int) -> Bool { size > 0 && size == previousSize && stableReads >= 1 }
+    static func baseline(_ identities: Set<Identity>) -> (handled: Set<Identity>, pending: Set<Identity>) { (identities, []) }
+    static func reconcile(existing: Set<Identity>, handled: Set<Identity>, pending: Set<Identity>) -> (handled: Set<Identity>, pending: Set<Identity>) {
+        let live = existing.subtracting(handled)
+        return (handled.intersection(existing), pending.intersection(live).union(live))
+    }
+    static func latest<T>(_ items: [T], birth: (T) -> Date, name: (T) -> String) -> T? {
+        items.sorted { birth($0) == birth($1) ? name($0) > name($1) : birth($0) > birth($1) }.first
+    }
+}

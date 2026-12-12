@@ -731,7 +731,25 @@ private final class AppearanceSettingsView: NSView {
         captureCard.addSubview(captureHint)
         captureCard.frame.size.height = captureHint.frame.maxY + 10
 
-        frame = NSRect(x: 0, y: 0, width: width, height: captureCard.frame.maxY + 16)
+        let trayY = captureCard.frame.maxY + 16
+        addSubview(sectionHeader("SCREENSHOT TRAY", y: trayY))
+        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 164), identifier: "card.screenshot-tray")
+        addSubview(trayCard)
+        let enabled = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22)); enabled.state = Settings.screenshotTrayEnabled ? .on : .off
+        enabled.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-enabled"); enabled.target = self; enabled.action = #selector(toggleScreenshotTray(_:)); trayCard.addSubview(enabled)
+        trayCard.addSubview(plainLabel("Show new screenshots", x: 66, y: 14, w: 210, bold: true))
+        let duration = NSPopUpButton(frame: NSRect(x: 14, y: 44, width: 190, height: 26), pullsDown: false)
+        for (label, value) in [("10 seconds",10),("30 seconds",30),("1 minute",60),("5 minutes",300),("Until I dismiss it",0)] { duration.addItem(withTitle: label); duration.lastItem?.representedObject = value }
+        duration.selectItem(at: ScreenshotTrayModel.durationPresets.firstIndex(of: Settings.screenshotTrayDurationSeconds) ?? 2)
+        duration.target = self; duration.action = #selector(screenshotDurationChanged(_:)); trayCard.addSubview(duration)
+        let corner = NSPopUpButton(frame: NSRect(x: 214, y: 44, width: 150, height: 26), pullsDown: false)
+        for c in ScreenshotTrayModel.Corner.allCases { corner.addItem(withTitle: c.rawValue); corner.lastItem?.representedObject = c.rawValue }
+        corner.selectItem(withTitle: Settings.screenshotTrayCorner); corner.target = self; corner.action = #selector(screenshotCornerChanged(_:)); trayCard.addSubview(corner)
+        let hover = NSSwitch(frame: NSRect(x: 14, y: 80, width: 40, height: 22)); hover.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
+        hover.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-hover-enlarge"); hover.target = self; hover.action = #selector(toggleScreenshotHover(_:)); trayCard.addSubview(hover)
+        trayCard.addSubview(plainLabel("Enlarge while hovering", x: 66, y: 82, w: 230, bold: false))
+        trayCard.addSubview(hint("Screenshots stay in their folder. Dragging uses a temporary copy kept for 24 hours.", y: 110, width: trayCard.bounds.width - 28, x: 14))
+        frame = NSRect(x: 0, y: 0, width: width, height: trayCard.frame.maxY + 16)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -788,6 +806,11 @@ private final class AppearanceSettingsView: NSView {
         colorWell.color = Phosphor.accent
         themePreview?.needsDisplay = true
     }
+
+    @objc private func toggleScreenshotTray(_ sender: NSSwitch) { Settings.screenshotTrayEnabled = sender.state == .on }
+    @objc private func screenshotDurationChanged(_ sender: NSPopUpButton) { if let n = sender.selectedItem?.representedObject as? Int { Settings.screenshotTrayDurationSeconds = n } }
+    @objc private func screenshotCornerChanged(_ sender: NSPopUpButton) { if let value = sender.selectedItem?.representedObject as? String { Settings.screenshotTrayCorner = value } }
+    @objc private func toggleScreenshotHover(_ sender: NSSwitch) { Settings.screenshotTrayHoverEnlarge = sender.state == .on }
 
     @objc private func toggleHideHUDFromCapture() {
         Settings.hideHUDFromCapture = (hideCaptureSwitch.state == .on)
