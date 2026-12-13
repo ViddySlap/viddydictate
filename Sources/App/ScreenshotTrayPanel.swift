@@ -4,6 +4,7 @@ final class ScreenshotTrayPanel: NSPanel {
     private let canvas = TrayInteractiveView(frame: NSRect(x:0,y:0,width:72,height:72))
     var onAction: ((String, ScreenshotTrayModel.GestureTarget) -> Void)? { didSet { canvas.onAction = onAction } }
     var onHover: ((Bool) -> Void)? { didSet { canvas.onHover = onHover } }
+    var onDragEnded: ((UUID, NSPoint, NSDragOperation, Date) -> Void)? { didSet { canvas.onDragEnded = onDragEnded } }
     init() {
         super.init(contentRect:NSRect(x:0,y:0,width:72,height:72),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         isFloatingPanel=true; level = .floating; collectionBehavior=[.canJoinAllSpaces,.ignoresCycle]
@@ -23,12 +24,13 @@ final class ScreenshotTrayPanel: NSPanel {
     }
     func resetInteractions() { canvas.resetInteractions() }
     func clearDisplay() { canvas.clearDisplay() }
-    func startDragging(staged:URL,id:UUID) { canvas.startDragging(staged:staged,id:id) }
+    func startDragging(staged:URL,id:UUID,started:Date) { canvas.startDragging(staged:staged,id:id,started:started) }
 }
 
 private final class TrayInteractiveView: NSView {
     var onAction: ((String,ScreenshotTrayModel.GestureTarget)->Void)?
     var onHover: ((Bool)->Void)?
+    var onDragEnded: ((UUID, NSPoint, NSDragOperation, Date) -> Void)?
     private let imageView=NSImageView()
     private let closeButton=TrayCloseButton(title:"×",target:nil,action:nil)
     private var target: ScreenshotTrayModel.GestureTarget?
@@ -114,7 +116,8 @@ private final class TrayInteractiveView: NSView {
     func startDragging(staged:URL,id:UUID) {
         guard downGeneration==generation,id==downTarget?.id, target?.id==id, let event=dragEvent else{ Log.write("screenshot tray: refused drag after gesture changed"); return }
         let dragItem=NSDraggingItem(pasteboardWriter:staged as NSURL); dragItem.setDraggingFrame(bounds,contents:imageView.image)
-        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource()); dragEvent=nil
+        let started=Date()
+        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.onDragEnded?($0,$1,$2,$3) })); dragEvent=nil
     }
 }
 
@@ -125,8 +128,13 @@ private final class TrayMenuAction: NSObject {
     init(action:String,target:ScreenshotTrayModel.GestureTarget,generation:UUID) { self.action=action; self.target=target; self.generation=generation }
 }
 private final class TrayDragSource:NSObject,NSDraggingSource {
+    private let id: UUID
+    private let started: Date
+    private let onEnded: (UUID, NSPoint, NSDragOperation, Date) -> Void
+    init(id:UUID,started:Date,onEnded:@escaping (UUID,NSPoint,NSDragOperation,Date)->Void) { self.id=id; self.started=started; self.onEnded=onEnded }
     func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation { .copy }
     func ignoreModifierKeys(for session:NSDraggingSession)->Bool { true }
+    func draggingSession(_ session:NSDraggingSession, endedAt screenPoint:NSPoint, operation:NSDragOperation) { onEnded(id,screenPoint,operation,started) }
 }
 
 // NSButton tracks through mouse-up in a nested event loop. Capture before entering it.

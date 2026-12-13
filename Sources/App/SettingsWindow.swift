@@ -733,7 +733,7 @@ private final class AppearanceSettingsView: NSView {
 
         let trayY = captureCard.frame.maxY + 16
         addSubview(sectionHeader("SCREENSHOT TRAY", y: trayY))
-        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 164), identifier: "card.screenshot-tray")
+        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 190), identifier: "card.screenshot-tray")
         addSubview(trayCard)
         let enabled = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22)); enabled.state = Settings.screenshotTrayEnabled ? .on : .off
         enabled.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-enabled"); enabled.target = self; enabled.action = #selector(toggleScreenshotTray(_:)); trayCard.addSubview(enabled)
@@ -750,7 +750,10 @@ private final class AppearanceSettingsView: NSView {
         let hover = NSSwitch(frame: NSRect(x: 14, y: 80, width: 40, height: 22)); hover.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
         hover.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-hover-enlarge"); hover.target = self; hover.action = #selector(toggleScreenshotHover(_:)); trayCard.addSubview(hover)
         trayCard.addSubview(plainLabel("Enlarge while hovering", x: 66, y: 82, w: 230, bold: false))
-        trayCard.addSubview(hint("Enter 5–3600 seconds (0 = until dismissed). Drag copies stay available for 24 hours.", y: 110, width: trayCard.bounds.width - 28, x: 14))
+        let cleanup = NSSwitch(frame: NSRect(x: 14, y: 110, width: 40, height: 22)); cleanup.state = Settings.screenshotTrayCleanup ? .on : .off
+        cleanup.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-cleanup"); cleanup.target = self; cleanup.action = #selector(toggleScreenshotCleanup(_:)); trayCard.addSubview(cleanup)
+        trayCard.addSubview(plainLabel("Clean up screenshots I use", x: 66, y: 112, w: 250, bold: false))
+        trayCard.addSubview(hint("Enter 5–3600 seconds (0 = until dismissed). Drag copies stay available for 24 hours.", y: 137, width: trayCard.bounds.width - 28, x: 14))
         let initialFolderStatus: String
         if !Settings.screenshotTrayEnabled { initialFolderStatus = "" }
         else if ScreenshotFolder.lastListingReadable == false { initialFolderStatus = "Can't read the screenshots folder" }
@@ -759,7 +762,7 @@ private final class AppearanceSettingsView: NSView {
         let folderStatus = ScreenshotFolderStatusLabel(labelWithString: initialFolderStatus)
         folderStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-folder-status")
         folderStatus.font = .systemFont(ofSize: 10.5); folderStatus.textColor = .secondaryLabelColor
-        folderStatus.frame = NSRect(x: 14, y: 141, width: trayCard.bounds.width - 28, height: 16)
+        folderStatus.frame = NSRect(x: 14, y: 164, width: trayCard.bounds.width - 28, height: 16)
         trayCard.addSubview(folderStatus)
         folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
             folderStatus?.stringValue = (note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable"
@@ -834,6 +837,7 @@ private final class AppearanceSettingsView: NSView {
     }
     @objc private func screenshotCornerChanged(_ sender: NSPopUpButton) { if let value = sender.selectedItem?.representedObject as? String { Settings.screenshotTrayCorner = value } }
     @objc private func toggleScreenshotHover(_ sender: NSSwitch) { Settings.screenshotTrayHoverEnlarge = sender.state == .on }
+    @objc private func toggleScreenshotCleanup(_ sender: NSSwitch) { Settings.screenshotTrayCleanup = sender.state == .on }
 
     @objc private func toggleHideHUDFromCapture() {
         Settings.hideHUDFromCapture = (hideCaptureSwitch.state == .on)

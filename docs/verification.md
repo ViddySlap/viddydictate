@@ -199,3 +199,14 @@ follows the active capture folder.
 | Sleep and pending deadline | MAC-PENDING | Suspend with an undecodable candidate, complete it without size change at 45 s, resume at 60 s: expire and never deliver or restart it. Complete at 29 s and resume at 60 s: stable successful decode may deliver. Undecodable, unstable, missing-mtime or pre-window-mtime candidates expire at/after the deadline. |
 | Gesture targets and image memory | MAC-PENDING | Feed at least 65 distinct 3840x2160 arrivals: retain one displayed decoded image, no old-image history. Pending Open and open context menu on A still act on A after more than 65 replacements; completion/cancellation clears their metadata target. Timeout/dismissal releases the panel image; timed-out latest holds metadata only. |
 | Show latest reload and invalidation | MAC-PENDING | After timeout use Show latest: descriptor-bound read and ImageIO decode run off main and restore the same id with a fresh expiry. Replace the source, deliver a newer item, dismiss, disable or change folder during reload: stale result never restores a retired item. |
+
+### Screenshot tray cleanup (slice 3) — MAC-PENDING
+
+| Slice 3 check | State | Required Mac evidence |
+| --- | --- | --- |
+| Cleanup preference and live cancellation | MAC-PENDING | Verify "Clean up screenshots I use" defaults off, persists, applies live, and turning it off or disabling the tray during the two-second wait leaves the original in place; quit during the wait also leaves it in place. |
+| Drag completion destination and operation | MAC-PENDING | Accepted copy outside all ViddyDictate windows arms cleanup; drops in any visible ViddyDictate window, over an overlapping external window, on the tray, and canceled/rejected/non-copy operations preserve the source. |
+| Age, identity, size and modification time | MAC-PENDING | At drag completion require source identity (inode and birth date), size, and mtime to match the displayed item and both staging observations; test replacement, inode reuse with changed birth date, size change, mtime change, and a source modified less than 30 seconds before drag. Every difference preserves it. |
+| Delayed Trash request and one-shot behavior | MAC-PENDING | After an eligible accepted copy, source remains for two seconds then moves through FileManager.trashItem; duplicate completion cannot issue another request. Force trashItem failure: source remains and exactly one log line is written. |
+| Non-use actions | MAC-PENDING | Show, timeout, dismiss, replacement, single/double click, Show in Finder, Copy image, and Copy file path never arm cleanup. |
+| Mac self-test target | MAC-PENDING | Build both app and self-test targets; Linux Foundation runner and parse checks do not establish AppKit protocol/type correctness. |

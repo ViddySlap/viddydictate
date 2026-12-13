@@ -353,6 +353,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// just asked to close. Disarmed here rather than in `applicationShouldTerminate`, which can cancel
     /// the quit and leave the app running — unwatched, if it had disarmed. ADR 0017.
     func applicationWillTerminate(_ notification: Notification) {
+        screenshotTray.cancelPendingCleanupForTermination()
         hangWatchdog.stop()
     }
 

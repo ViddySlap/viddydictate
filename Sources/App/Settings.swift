@@ -107,6 +107,7 @@ enum Settings {
         static let screenshotTrayDurationSeconds = "screenshotTrayDurationSeconds"
         static let screenshotTrayCorner = "screenshotTrayCorner"
         static let screenshotTrayHoverEnlarge = "screenshotTrayHoverEnlarge"
+        static let screenshotTrayCleanup = "screenshotTrayCleanup"
         // Provider onboarding (Public V1 spec W4). Records that a text provider has been signed in at least
         // once, which is what makes the first-run window first-run-only: it appears before a user has ever had
         // a provider and never again after. NOT a "we showed it" flag - a user who dismisses it and then signs
@@ -206,6 +207,7 @@ enum Settings {
         static let screenshotTrayDurationSeconds = 60
         static let screenshotTrayCorner = "lowerRight"
         static let screenshotTrayHoverEnlarge = true
+        static let screenshotTrayCleanup = false
         static let providerOnboardingSatisfied = false   // a fresh install has never had a provider
         static let featureTourSeen = false               // a fresh install has not seen the tour
         static let featureTourLaunchClassified = false   // nor has any launch classified it yet
@@ -286,6 +288,7 @@ enum Settings {
             K.screenshotTrayDurationSeconds: Defaults.screenshotTrayDurationSeconds,
             K.screenshotTrayCorner: Defaults.screenshotTrayCorner,
             K.screenshotTrayHoverEnlarge: Defaults.screenshotTrayHoverEnlarge,
+            K.screenshotTrayCleanup: Defaults.screenshotTrayCleanup,
             K.providerOnboardingSatisfied: Defaults.providerOnboardingSatisfied,
             K.featureTourSeen: Defaults.featureTourSeen,
             K.featureTourLaunchClassified: Defaults.featureTourLaunchClassified,
@@ -595,6 +598,7 @@ enum Settings {
     }
     static var screenshotTrayCorner: String { get { ScreenshotTrayModel.corner(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.corner(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
     static var screenshotTrayHoverEnlarge: Bool { get { d.bool(forKey: K.screenshotTrayHoverEnlarge) } set { d.set(newValue, forKey: K.screenshotTrayHoverEnlarge); notify() } }
+    static var screenshotTrayCleanup: Bool { get { d.bool(forKey: K.screenshotTrayCleanup) } set { d.set(newValue, forKey: K.screenshotTrayCleanup); notify() } }
 
     /// Whether a text provider has ever been signed in on this machine. Written the first time a measurement
     /// finds one; read at launch to decide whether first-run onboarding appears at all. Not a model

@@ -77,6 +77,42 @@ check(ScreenshotTrayModel.fileIdentity(at:file) != original,"M6 replaced path re
 try! FileManager.default.removeItem(at:file)
 check(ScreenshotTrayModel.remainingLifetime(deadline:ScreenshotTrayModel.sidecarDeadline(now),now:now.addingTimeInterval(3600)) == 23*3600,"M11 relaunch schedules remaining 23 hours")
 check(ScreenshotTrayModel.remainingLifetime(deadline:now,now:now.addingTimeInterval(1)) == 0,"M11 overdue removal immediate")
+let cleanID=UUID(), identity=ScreenshotCleanupModel.Identity(inode:41,birth:zero), dragStart=Date(timeIntervalSince1970:1000), oldMtime=dragStart.addingTimeInterval(-30)
+func cleanupEvidence(trigger:ScreenshotCleanupModel.Trigger = .drag, operation:ScreenshotCleanupModel.Operation = .copy, endpoint:ScreenshotCleanupModel.Point = .init(x:50,y:50), app:[ScreenshotCleanupModel.Rect] = [], external:[ScreenshotCleanupModel.Rect] = [], windowListComplete:Bool = true, display:ScreenshotCleanupModel.Identity = identity, before:ScreenshotCleanupModel.Identity = identity, after:ScreenshotCleanupModel.Identity = identity, drop:ScreenshotCleanupModel.Identity? = identity, sizeBefore:UInt64 = 100, sizeAfter:UInt64 = 100, sizeDrop:UInt64? = 100, mtimeBefore:Date = oldMtime, mtimeAfter:Date = oldMtime, mtimeDrop:Date? = oldMtime, started:Date = dragStart, cleanup:Bool = true, tray:Bool = true) -> ScreenshotCleanupModel.Evidence {
+    .init(itemID:cleanID,operation:operation,trigger:trigger,endpoint:endpoint,visibleViddyWindows:app,visibleExternalWindows:external,windowListComplete:windowListComplete,identityAtDisplay:display,identityBeforeStage:before,identityAfterStage:after,identityAtDrop:drop,sizeBeforeStage:sizeBefore,sizeAfterStage:sizeAfter,sizeAtDrop:sizeDrop,modifiedBeforeStage:mtimeBefore,modifiedAfterStage:mtimeAfter,modifiedAtDrop:mtimeDrop,dragStarted:started,cleanupEnabled:cleanup,trayEnabled:tray)
+}
+let viddyWindow=[ScreenshotCleanupModel.Rect(x:0,y:0,width:100,height:100)]
+let foreignWindow=[ScreenshotCleanupModel.Rect(x:40,y:40,width:20,height:20)]
+check(ScreenshotCleanupModel.shouldArm(cleanupEvidence()),"cleanup arms accepted external copy")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(operation:.move)) && !ScreenshotCleanupModel.shouldArm(cleanupEvidence(operation:.delete)) && !ScreenshotCleanupModel.shouldArm(cleanupEvidence(operation:.none)),"cleanup ignores non-copy drag endings")
+for trigger in [ScreenshotCleanupModel.Trigger.show,.timeout,.dismiss,.replacement,.singleClick,.doubleClick,.showInFinder,.copyImage,.copyFilePath] {
+    check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(trigger:trigger)),"cleanup never arms for \(trigger)")
+}
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(app:viddyWindow)),"cleanup ignores ViddyDictate window drop")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(external:foreignWindow)),"cleanup conservatively keeps source under another visible window")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(windowListComplete:false)),"cleanup fails closed when window list is incomplete")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(cleanup:false)) && !ScreenshotCleanupModel.shouldArm(cleanupEvidence(tray:false)),"cleanup setting and tray off never arm")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(display:.init(inode:42,birth:zero))),"cleanup requires displayed identity")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(before:.init(inode:42,birth:zero))),"cleanup requires pre-stage identity")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(after:.init(inode:42,birth:zero))),"cleanup requires post-stage identity")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(drop:nil)),"cleanup requires identity at drop")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(sizeBefore:99)),"cleanup requires pre-stage size match")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(sizeAfter:99)),"cleanup requires post-stage size match")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(sizeDrop:nil)),"cleanup requires current size")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:oldMtime.addingTimeInterval(1))),"cleanup requires pre-stage mtime match")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeAfter:oldMtime.addingTimeInterval(1))),"cleanup requires post-stage mtime match")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeDrop:nil)),"cleanup requires current mtime")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:dragStart.addingTimeInterval(-29.999),mtimeAfter:dragStart.addingTimeInterval(-29.999),mtimeDrop:dragStart.addingTimeInterval(-29.999))),"cleanup requires at least 30 seconds age")
+var cleanupLedger=ScreenshotCleanupModel.Ledger()
+check(cleanupLedger.arm(cleanID,at:dragStart)?.deadline == dragStart.addingTimeInterval(2),"cleanup wait is two seconds")
+check(cleanupLedger.arm(cleanID,at:dragStart) == nil,"cleanup allows one pending request per item")
+check(!cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(1.99),cleanupEnabled:true,trayEnabled:true),"cleanup does not request before deadline")
+check(cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(2),cleanupEnabled:true,trayEnabled:true),"cleanup requests at deadline")
+check(cleanupLedger.arm(cleanID,at:dragStart) == nil && !cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"cleanup never requests twice")
+let cancelID=UUID(); _=cleanupLedger.arm(cancelID,at:dragStart); cleanupLedger.cancel(cancelID)
+check(!cleanupLedger.takeDue(cancelID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"cleanup-off cancellation removes pending request")
+let trayCancelID=UUID(); _=cleanupLedger.arm(trayCancelID,at:dragStart); cleanupLedger.cancelAll()
+check(!cleanupLedger.takeDue(trayCancelID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"tray-off or quit cancellation removes pending requests")
 // Round 2: exercise policies used by the actual worker and panel.
 watermark.resetForFolderChange()
 check(watermark.admit(birth:zero,name:"only arrival"),"R2 M4 folder change resets watermark")
