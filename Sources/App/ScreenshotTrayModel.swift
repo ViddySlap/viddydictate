@@ -24,14 +24,28 @@ enum ScreenshotTrayModel {
         return Size(width:width*scale,height:height*scale)
     }
     struct FileIdentity: Equatable { let inode: UInt64; let birth: Date }
-    // Identity, metadata and bytes belong to this single O_NOFOLLOW open, never a second path lookup.
+    struct GestureTarget { let id: UUID; let identity: FileIdentity; let url: URL }
+    struct Metadata { let identity: FileIdentity; let size: UInt64 }
+    // lstat needs directory search permission, not read permission on the entry.
+    static func metadata(at url: URL) -> Metadata? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else { return nil }
+        return Metadata(identity: OpenFile.identity(info), size: UInt64(info.st_size))
+    }
+    // Identity, metadata and bytes belong to one O_NOFOLLOW open. O_EVTONLY
+    // permits vnode observation of unreadable candidates on macOS; it is never read.
     final class OpenFile {
         let fd: Int32
         let identity: FileIdentity
         let size: UInt64
         let modified: Date
-        init?(url: URL, regularOnly: Bool = true) {
-            let opened = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        init?(url: URL, regularOnly: Bool = true, eventsOnly: Bool = false) {
+#if canImport(Darwin)
+            let access = eventsOnly ? O_EVTONLY : O_RDONLY
+#else
+            let access = O_RDONLY
+#endif
+            let opened = open(url.path, access | O_NOFOLLOW | O_NONBLOCK)
             guard opened >= 0 else { return nil }
             var info = stat()
             guard fstat(opened, &info) == 0,
@@ -43,7 +57,7 @@ enum ScreenshotTrayModel {
             modified = Self.modified(info)
         }
         deinit { close(fd) }
-        private static func identity(_ info: stat) -> FileIdentity {
+        fileprivate static func identity(_ info: stat) -> FileIdentity {
 #if canImport(Darwin)
             let birth = info.st_birthtimespec
 #else
@@ -82,10 +96,9 @@ enum ScreenshotTrayModel {
     }
     struct Clicks {
         private var previous: UUID?
-        private var time: TimeInterval = 0
-        mutating func down(id: UUID, at now: TimeInterval, interval: TimeInterval) -> Bool {
-            let double = previous == id && now - time >= 0 && now - time <= interval
-            previous = double ? nil : id; time = now
+        mutating func down(id: UUID, clickCount: Int) -> Bool {
+            let double = previous == id && clickCount >= 2
+            previous = id
             return double
         }
     }

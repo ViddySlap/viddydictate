@@ -12,13 +12,19 @@ enum ScreenshotWatcherModel {
     static func stable(size: UInt64, previousSize: UInt64, stableReads: Int) -> Bool { size > 0 && size == previousSize && stableReads >= 1 }
     static func markHandled(_ id: Identity, in handled: Set<Identity>) -> Set<Identity> { handled.union([id]) }
     enum Inspection { case deliver, expire, retry }
-    // Decode/stability gets the final say even on the deadline tick.
-    static func inspection(ready: Bool, firstSeen: Date, now: Date) -> Inspection {
-        if ready { return .deliver }
+    // After the wall-clock deadline, only a completed write inside the original
+    // window can pass the final stable decode. Late writes never extend the window.
+    static func withinDeliveryWindow(firstSeen: Date, modified: Date?, now: Date) -> Bool {
+        guard pendingExpired(firstSeen: firstSeen, now: now) else { return true }
+        guard let modified else { return false }
+        return modified >= firstSeen && modified <= firstSeen.addingTimeInterval(30)
+    }
+    static func inspection(ready: Bool, firstSeen: Date, modified: Date?, now: Date) -> Inspection {
+        if ready && withinDeliveryWindow(firstSeen: firstSeen, modified: modified, now: now) { return .deliver }
         return pendingExpired(firstSeen: firstSeen, now: now) ? .expire : .retry
     }
-    static func shouldDecode(stable: Bool, firstSeen: Date, now: Date) -> Bool {
-        stable || pendingExpired(firstSeen: firstSeen, now: now)
+    static func shouldDecode(stable: Bool, firstSeen: Date, modified: Date?, now: Date) -> Bool {
+        withinDeliveryWindow(firstSeen: firstSeen, modified: modified, now: now) && (stable || pendingExpired(firstSeen: firstSeen, now: now))
     }
     static func pendingExpired(firstSeen: Date, now: Date) -> Bool { now.timeIntervalSince(firstSeen) >= 30 }
     static func eligibleFile(isRegular: Bool, isSymlink: Bool) -> Bool { isRegular && !isSymlink }

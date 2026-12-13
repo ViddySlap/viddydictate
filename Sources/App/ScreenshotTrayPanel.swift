@@ -2,7 +2,7 @@ import AppKit
 
 final class ScreenshotTrayPanel: NSPanel {
     private let canvas = TrayInteractiveView(frame: NSRect(x:0,y:0,width:72,height:72))
-    var onAction: ((String, UUID) -> Void)? { didSet { canvas.onAction = onAction } }
+    var onAction: ((String, ScreenshotTrayModel.GestureTarget) -> Void)? { didSet { canvas.onAction = onAction } }
     var onHover: ((Bool) -> Void)? { didSet { canvas.onHover = onHover } }
     init() {
         super.init(contentRect:NSRect(x:0,y:0,width:72,height:72),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -16,27 +16,29 @@ final class ScreenshotTrayPanel: NSPanel {
     required init?(coder:NSCoder) { fatalError() }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-    func show(image:NSImage,id:UUID,frame:NSRect) { canvas.show(image:image,id:id); setFrame(frame,display:true); orderFrontRegardless() }
+    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,frame:NSRect) { canvas.show(image:image,target:target); setFrame(frame,display:true); orderFrontRegardless() }
     func resize(frame:NSRect,animated:Bool) {
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { NSAnimationContext.runAnimationGroup { $0.duration=0.12; animator().setFrame(frame,display:true) } }
         else { setFrame(frame,display:true) }
     }
     func resetInteractions() { canvas.resetInteractions() }
+    func clearDisplay() { canvas.clearDisplay() }
     func startDragging(staged:URL,id:UUID) { canvas.startDragging(staged:staged,id:id) }
 }
 
 private final class TrayInteractiveView: NSView {
-    var onAction: ((String,UUID)->Void)?
+    var onAction: ((String,ScreenshotTrayModel.GestureTarget)->Void)?
     var onHover: ((Bool)->Void)?
     private let imageView=NSImageView()
     private let closeButton=TrayCloseButton(title:"×",target:nil,action:nil)
-    private var itemID=UUID()
-    private var downID=UUID()
+    private var target: ScreenshotTrayModel.GestureTarget?
+    private var downTarget: ScreenshotTrayModel.GestureTarget?
     private var downPoint=NSPoint.zero
     private var dragEvent:NSEvent?
     private var dragStarted=false
     private var clicks=ScreenshotTrayModel.Clicks()
-    private var pendingClicks: [UUID: Int] = [:]
+    private var pendingClicks: [Int: ScreenshotTrayModel.GestureTarget] = [:]
+    private var previousClickSerial: Int?
     private var downDouble=false
     private var clickSerial=0
     private var closeToken=UUID()
@@ -47,13 +49,13 @@ private final class TrayInteractiveView: NSView {
         imageView.frame=bounds; imageView.autoresizingMask=[.width,.height]; imageView.imageScaling = .scaleProportionallyUpOrDown; addSubview(imageView)
         closeButton.frame=NSRect(x:bounds.maxX-24,y:bounds.maxY-24,width:22,height:22); closeButton.autoresizingMask=[.minXMargin,.minYMargin]
         closeButton.bezelStyle = .smallSquare; closeButton.isHidden=true; closeButton.captureAction = { [weak self] in
-            guard let self else { return {} }
-            let id=self.itemID, token=UUID(), epoch=self.generation
-            self.clickSerial += 1; self.pendingClicks.removeAll(); self.clicks = .init()
+            guard let self, let target=self.target else { return {} }
+            let token=UUID(), epoch=self.generation
+            self.clickSerial += 1; self.pendingClicks.removeAll(); self.clicks = .init(); self.downTarget=nil; self.dragEvent=nil
             self.closeToken=token
             return { [weak self] in
                 guard let self, self.closeToken==token, self.generation==epoch else { return }
-                self.onAction?("dismiss",id)
+                self.onAction?("dismiss",target)
             }
         }; addSubview(closeButton)
     }
@@ -63,38 +65,54 @@ private final class TrayInteractiveView: NSView {
         for area in trackingAreas { removeTrackingArea(area) }
         addTrackingArea(NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.mouseMoved,.activeAlways,.inVisibleRect],owner:self,userInfo:nil))
     }
-    func resetInteractions() { pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); dragEvent=nil }
-    func show(image:NSImage,id:UUID) { itemID=id; imageView.image=image; closeButton.isHidden=true }
+    func resetInteractions() { pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); dragEvent=nil; downTarget=nil; previousClickSerial=nil }
+    func clearDisplay() { target=nil; imageView.image=nil }
+    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget) { self.target=target; imageView.image=image; closeButton.isHidden=true }
     override func mouseEntered(with event:NSEvent) { closeButton.isHidden=false; onHover?(true) }
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
-        downDouble=clicks.down(id:itemID,at:event.timestamp,interval:NSEvent.doubleClickInterval)
-        // Cancel only this item's pending Open; a click on a new arrival preserves the old click.
-        pendingClicks.removeValue(forKey:itemID)
-        clickSerial += 1; downGeneration=generation; downPoint=event.locationInWindow; downID=itemID; dragStarted=false }
+        guard let target else { return }
+        downDouble=clicks.down(id:target.id,clickCount:event.clickCount)
+        // AppKit decides whether the clicks form a double click, including spatial tolerance.
+        // Only its preceding single is cancelled; genuine singles keep independent jobs.
+        if downDouble, let serial=previousClickSerial { pendingClicks.removeValue(forKey:serial) }
+        clickSerial += 1; previousClickSerial=clickSerial
+        downGeneration=generation; downPoint=event.locationInWindow; downTarget=target; dragStarted=false
+    }
     override func mouseDragged(with event:NSEvent) {
         guard !dragStarted,hypot(event.locationInWindow.x-downPoint.x,event.locationInWindow.y-downPoint.y)>4 else{return}
         dragStarted=true; clicks = .init()
-        guard downGeneration==generation,itemID==downID else { Log.write("screenshot tray: refused drag after item changed"); return }
-        dragEvent=event; onAction?("drag",downID)
+        guard downGeneration==generation,let downTarget,target?.id==downTarget.id else { Log.write("screenshot tray: refused drag after item changed"); return }
+        dragEvent=event; onAction?("drag",downTarget)
+        // Drag sessions consume mouse-up themselves; release the captured target here.
+        self.downTarget=nil; dragEvent=nil
     }
     override func mouseUp(with event:NSEvent) {
-        guard downGeneration==generation,itemID==downID,!dragStarted else{return}
+        defer { downTarget=nil; dragEvent=nil }
+        guard downGeneration==generation,let downTarget,!dragStarted else{return}
         let serial=clickSerial, epoch=downGeneration
-        if downDouble { onAction?("reveal",downID) }
-        else { let id=downID; pendingClicks[id]=serial; DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval) { [weak self] in guard let self,self.generation==epoch,self.pendingClicks[id]==serial else{return}; self.pendingClicks.removeValue(forKey:id); self.onAction?("open",id) } }
+        if downDouble { onAction?("reveal",downTarget) }
+        else {
+            pendingClicks[serial]=downTarget
+            DispatchQueue.main.asyncAfter(deadline:.now()+NSEvent.doubleClickInterval) { [weak self] in
+                guard let self,self.generation==epoch,let target=self.pendingClicks.removeValue(forKey:serial) else{return}
+                self.onAction?("open",target)
+            }
+        }
     }
     override func rightMouseDown(with event:NSEvent) {
-        clickSerial += 1; pendingClicks.removeAll(); clicks = .init()
-        let id=itemID, menu=NSMenu()
+        clickSerial += 1; pendingClicks.removeAll(); clicks = .init(); downTarget=nil; dragEvent=nil
+        guard let target else { return }
+        let menu=NSMenu()
         for (title,action) in [("Copy image","copyImage"),("Copy file path","copyPath"),("Show in Finder","reveal"),("Move to Trash","trash"),("Dismiss","dismiss")] {
-            let row=NSMenuItem(title:title,action:#selector(contextAction(_:)),keyEquivalent:""); row.target=self; row.representedObject=TrayMenuAction(action:action,id:id,generation:generation); menu.addItem(row)
+            let row=NSMenuItem(title:title,action:#selector(contextAction(_:)),keyEquivalent:""); row.target=self; row.representedObject=TrayMenuAction(action:action,target:target,generation:generation); menu.addItem(row)
         }
         menu.popUp(positioning:nil,at:event.locationInWindow,in:self)
+        for row in menu.items { row.representedObject=nil }
     }
-    @objc private func contextAction(_ sender:NSMenuItem) { guard let value=sender.representedObject as? TrayMenuAction, value.generation==generation else{return}; onAction?(value.action,value.id) }
+    @objc private func contextAction(_ sender:NSMenuItem) { guard let value=sender.representedObject as? TrayMenuAction, value.generation==generation else{return}; onAction?(value.action,value.target) }
     func startDragging(staged:URL,id:UUID) {
-        guard downGeneration==generation,id==downID, itemID==id, let event=dragEvent else{ Log.write("screenshot tray: refused drag after gesture changed"); return }
+        guard downGeneration==generation,id==downTarget?.id, target?.id==id, let event=dragEvent else{ Log.write("screenshot tray: refused drag after gesture changed"); return }
         let dragItem=NSDraggingItem(pasteboardWriter:staged as NSURL); dragItem.setDraggingFrame(bounds,contents:imageView.image)
         beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource()); dragEvent=nil
     }
@@ -102,9 +120,9 @@ private final class TrayInteractiveView: NSView {
 
 private final class TrayMenuAction: NSObject {
     let action:String
-    let id:UUID
+    let target:ScreenshotTrayModel.GestureTarget
     let generation:UUID
-    init(action:String,id:UUID,generation:UUID) { self.action=action; self.id=id; self.generation=generation }
+    init(action:String,target:ScreenshotTrayModel.GestureTarget,generation:UUID) { self.action=action; self.target=target; self.generation=generation }
 }
 private final class TrayDragSource:NSObject,NSDraggingSource {
     func draggingSession(_ session:NSDraggingSession,sourceOperationMaskFor context:NSDraggingContext)->NSDragOperation { .copy }
