@@ -77,7 +77,13 @@ private final class TrayInteractiveView: NSView {
     private func invalidateGesture() { gestureID=nil; dragEvent=nil; downTarget=nil; onGestureInvalidated?() }
     func resetInteractions() { invalidateGesture(); pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); previousClickSerial=nil }
     func clearDisplay() { invalidateGesture(); target=nil; imageView.image=nil; playBadge.isHidden=true }
-    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,isRecording:Bool) { if self.target?.id != target.id { invalidateGesture() }; self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true }
+    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,isRecording:Bool) {
+        if self.target?.id != target.id {
+            // Cancel staged drags while preserving the pressed item's click through mouse-up.
+            gestureID=nil; dragEvent=nil; onGestureInvalidated?()
+        }
+        self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true
+    }
     override func mouseEntered(with event:NSEvent) { closeButton.isHidden=false; onHover?(true) }
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
