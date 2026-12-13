@@ -222,7 +222,7 @@ configurable in Settings.
 
 ## Feature Tour
 
-The Feature Tour is a 13-page window that shows every feature: what it does, how to trigger it,
+The Feature Tour is a 14-page window that shows every feature: what it does, how to trigger it,
 and, where there is one, the thing you would not guess. Its chords are read from your own hotkey
 map, so a key you rebound shows as rebound. Page 3 has a practice box for your first dictation.
 The tour explains and can open the matching Settings tab; it never installs or changes anything.

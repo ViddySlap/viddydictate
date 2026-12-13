@@ -15,7 +15,7 @@ import Cocoa
 ///
 /// PNGs written under `<outdir>`, each as `<name>-light.png` and `<name>-dark.png`, plus `<name>.png` (the dark
 /// pass, the name earlier runs used):
-///   - `tour-page-01-welcome` ... `tour-page-13-staying-current` - every page at the default UI size.
+///   - `tour-page-01-welcome` ... `tour-page-14-staying-current` - every page at the default UI size.
 ///     Stubbed facts: Microphone not granted, Accessibility and Input Monitoring granted, no hotkey tap in this
 ///     launch (so page 3's practice box reads "Relaunch ViddyDictate, then try here."), LM Studio running with
 ///     two models and Ollama installed but not running.
@@ -879,7 +879,8 @@ enum FeatureTourRenderCases {
         defer { tour.tourWindow?.close() }
         let items = FeatureTour.chordItems(page: tour.pages[2], map: .defaults())
         let ids = items.map(\.id)
-        check("Dictation lists seven chords", ids.count == 7, ids.joined(separator: ","))
+        check("Dictation lists eight chords, ending with Recent clipboard",
+              ids.count == 8 && ids.last == "recentClipboard", ids.joined(separator: ","))
         guard let page = tour.installedPage else {
             check("Dictation is installed", false)
             return
@@ -890,7 +891,7 @@ enum FeatureTourRenderCases {
               ids.count > 3 && ids[1] == "lock" && ids[2] == ChordItem.cancelID && tops == tops.sorted()
                 && Set(tops).count == ids.count && cancel == FeatureTour.cancelChipLabel(map: .defaults()),
               "\(ids.joined(separator: ",")) chip \(cancel ?? "missing")")
-        guard ids.count == 7 else { return }
+        guard ids.count >= 5, let lastID = ids.last else { return }
 
         page.stepPlayback()
         page.stepPlayback()
@@ -900,11 +901,12 @@ enum FeatureTourRenderCases {
         check("a click on row 3 mid-cycle shows item 3 at hold", clicked == "\(ids[3]):hold", "\(mid) -> \(clicked)")
         for _ in 0..<3 { page.stepPlayback() }
         check("and playback carries on to item 4", frame(page) == "\(ids[4]):idle", frame(page))
-        for _ in 0..<11 { page.stepPlayback() }
+        // From item 4 at idle, visit every remaining item through the last letGo phase.
+        for _ in 0..<((ids.count - 4) * FeatureTourKeyboard.Phase.allCases.count - 1) { page.stepPlayback() }
         let last = frame(page)
         page.stepPlayback()
         check("through the last item and back to item 0",
-              last == "\(ids[6]):letGo" && frame(page) == "\(ids[0]):idle", "\(last) -> \(frame(page))")
+              last == "\(lastID):letGo" && frame(page) == "\(ids[0]):idle", "\(last) -> \(frame(page))")
         let caption = SelfTestRenderCapture.label(ID.keyboardCaption, in: page)?.stringValue
         check("the caption is the shown chord's", caption == items[0].caption, caption ?? "missing")
     }
@@ -1299,7 +1301,7 @@ enum FeatureTourRenderCases {
               unlit.contains { $0.hasPrefix("layer") } && unlit.contains { $0.hasPrefix("pixels: no glow") },
               unlit.joined(separator: "; "))
 
-        // One dot where there should be thirteen.
+        // One dot where there should be fourteen.
         let strip = FlippedSectionView(frame: NSRect(x: 0, y: 0, width: 620, height: 58))
         strip.appearance = FeatureTourWindowController.drawingAppearance
         let stripHost = NSWindow(contentRect: strip.frame, styleMask: [.borderless], backing: .buffered, defer: false)

@@ -347,7 +347,7 @@ enum FeatureTourKeyboardSelfTest {
     private static let pageIDs: [(String, [String])] = [
         ("welcome", ["wakeup"]),
         ("permissions", []),
-        ("dictation", ["wakeup", "lock", "cancel", "undo", "dictionary", "history", "recentDictations"]),
+        ("dictation", ["wakeup", "lock", "cancel", "undo", "dictionary", "history", "recentDictations", "recentClipboard"]),
         ("bullseye", ["wakeup", "bullseyeToggle"]),
         ("cleanup", ["wakeup", "cleanupToggle", "levelUp", "levelDown"]),
         ("ask-back", ["wakeup", "cleanupSelection"]),
@@ -371,6 +371,7 @@ enum FeatureTourKeyboardSelfTest {
         "dictionary": ("Dictionary", .d, "D", false),
         "history": ("History", .h, "H", true),
         "recentDictations": ("Recent dictations", .h, "H", false),
+        "recentClipboard": ("Recent clipboard", .c, "C", false),
         "bullseyeToggle": ("Bullseye toggle", .b, "B", false),
         "cleanupToggle": ("Cleanup toggle", .slash, "?", false),
         "levelUp": ("Level up", .equal, "=", false),
@@ -386,6 +387,7 @@ enum FeatureTourKeyboardSelfTest {
     private static let reboundKeys: [(HotkeyCommand, Int64, String, KeyPlace, Bool)] = [
         (.lock, 40, "K", .k, false), (.undo, 7, "X", .x, false), (.dictionary, 3, "F", .f, false),
         (.history, 38, "J", .j, true), (.recentDictations, 38, "J", .j, false), (.bullseyeToggle, 9, "V", .v, false),
+        (.recentClipboard, 11, "B", .b, false),
         (.cleanupToggle, 47, ".", .period, false), (.levelUp, 30, "]", .rightBracket, false),
         (.levelDown, 33, "[", .leftBracket, false), (.cleanupSelection, 31, "O", .o, false),
         (.email, 14, "E", .e, false), (.searchLocal, 41, ";", .semicolon, false),

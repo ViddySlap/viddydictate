@@ -216,7 +216,7 @@ enum FeatureTour {
             body: [
                 "Hold {wakeup} and tap {notes} to open your sticky notes. Notes have tabs, and you can drag one "
                     + "out into its own window.",
-                "A closed note with text or attachments stays in History and is searchable for the time set in "
+                "Notes created in Stickies with text or attachments stay searchable in History after closing for the time in "
                     + "Notes settings: 24 hours, 1 week or indefinitely. Notes are markdown files agents can read.",
             ],
             nonObvious: "Files mode: use Open With on a .md file to open it here. Files it opens are backed up first. "
@@ -230,7 +230,7 @@ enum FeatureTour {
                 "The tray is off until you turn it on in Appearance. It shows a small thumbnail of the latest screenshot.",
                 "Hover to enlarge it, click to open it, or double-click to show it in Finder. Right-click for a menu.",
                 "Drag the image out to copy it to another app.",
-                "Appearance sets how long it stays, its screen corner, hover enlargement and cleanup of screenshots you use.",
+                "Appearance sets how long it stays, its screen corner and hover enlargement. Optional cleanup can move the original to the Trash after you drag it to another app.",
             ],
             settingsLink: .appearance),
         FeatureTourPage(

@@ -381,7 +381,7 @@ enum FeatureTourFixtureSelfTest {
             }
             checkCoverage(pages, $0)
         }
-        requireCaught(r, mutant: "13-page list that no longer teaches bullseye", by: coverageCheck) {
+        requireCaught(r, mutant: "14-page list that no longer teaches bullseye", by: coverageCheck) {
             let pages = real.map { page -> FeatureTourPage in
                 guard page.id == "bullseye" else { return page }
                 return FeatureTourPage(
