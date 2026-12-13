@@ -24,7 +24,7 @@ final class ScreenshotTrayPanel: NSPanel {
     }
     func resetInteractions() { canvas.resetInteractions() }
     func clearDisplay() { canvas.clearDisplay() }
-    func startDragging(staged:URL,id:UUID) { canvas.startDragging(staged:staged,id:id) }
+    func startDragging(staged:URL,id:UUID) -> Bool { canvas.startDragging(staged:staged,id:id) }
 }
 
 private final class TrayInteractiveView: NSView {
@@ -75,6 +75,7 @@ private final class TrayInteractiveView: NSView {
     override func mouseEntered(with event:NSEvent) { closeButton.isHidden=false; onHover?(true) }
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
+        dragEvent=nil
         guard let target else { return }
         downDouble=clicks.down(id:target.id,clickCount:event.clickCount)
         // AppKit decides whether the clicks form a double click, including spatial tolerance.
@@ -88,8 +89,8 @@ private final class TrayInteractiveView: NSView {
         dragStarted=true; clicks = .init()
         guard downGeneration==generation,let downTarget,target?.id==downTarget.id else { Log.write("screenshot tray: refused drag after item changed"); return }
         dragEvent=event; onAction?("drag",downTarget)
-        // Drag sessions consume mouse-up themselves; release the captured target here.
-        self.downTarget=nil; dragEvent=nil
+        // Retain this gesture while the serial worker stages the copy. Mouse-up,
+        // another mouse-down or an interaction reset invalidates it before handoff.
     }
     override func mouseUp(with event:NSEvent) {
         defer { downTarget=nil; dragEvent=nil }
@@ -116,11 +117,12 @@ private final class TrayInteractiveView: NSView {
         for row in menu.items { row.representedObject=nil }
     }
     @objc private func contextAction(_ sender:NSMenuItem) { guard let value=sender.representedObject as? TrayMenuAction, value.generation==generation else{return}; onAction?(value.action,value.target) }
-    func startDragging(staged:URL,id:UUID) {
-        guard downGeneration==generation,id==downTarget?.id, target?.id==id, let event=dragEvent else{ Log.write("screenshot tray: refused drag after gesture changed"); return }
+    func startDragging(staged:URL,id:UUID) -> Bool {
+        guard downGeneration==generation,dragStarted,id==downTarget?.id, target?.id==id, let event=dragEvent else{ return false }
         let dragItem=NSDraggingItem(pasteboardWriter:staged as NSURL); dragItem.setDraggingFrame(bounds,contents:imageView.image)
         let started=Date()
-        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.onDragEnded?($0,$1,$2,$3) })); dragEvent=nil
+        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.onDragEnded?($0,$1,$2,$3) })); dragEvent=nil; downTarget=nil
+        return true
     }
 }
 

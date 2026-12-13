@@ -72,6 +72,19 @@ check(watermark.admit(birth:tie,name:"new"),"M15 initial arrival")
 check(!watermark.admit(birth:zero,name:"older") && !watermark.admit(birth:tie,name:"new"),"M15 older retry after retirement")
 check(watermark.admit(birth:tie.addingTimeInterval(1),name:"fresh"),"M15 new capture after retirement")
 let identityA=ScreenshotTrayModel.FileIdentity(inode:4,birth:zero)
+let snapshot=ScreenshotTrayModel.Snapshot(identity:identityA,size:123,modified:tie)
+check(ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:identityA),"recording unchanged descriptor and path pass")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:.init(inode:5,birth:zero)),"recording path replacement rejects decoded frame")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:nil),"recording missing path rejects decoded frame")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:nil,pathIdentity:identityA),"recording failed fstat rejects frame")
+for changed in [ScreenshotTrayModel.Snapshot(identity:.init(inode:5,birth:zero),size:123,modified:tie),
+                .init(identity:.init(inode:4,birth:tie),size:123,modified:tie),
+                .init(identity:identityA,size:124,modified:tie),
+                .init(identity:identityA,size:122,modified:tie),
+                .init(identity:identityA,size:123,modified:zero)] {
+    check(!ScreenshotTrayModel.unchanged(before:snapshot,after:changed,pathIdentity:identityA),"recording identity size or mtime mutation restarts wait")
+}
+check(ScreenshotTrayModel.copyReadSize(remaining:0)==0 && ScreenshotTrayModel.copyReadSize(remaining:1)==1 && ScreenshotTrayModel.copyReadSize(remaining:1_048_577)==1_048_576 && ScreenshotTrayModel.copyReadSize(remaining:UInt64.max)==1_048_576,"stage planner bounds even huge recordings to 1 MiB")
 check(identityA != ScreenshotTrayModel.FileIdentity(inode:5,birth:zero) && identityA != ScreenshotTrayModel.FileIdentity(inode:4,birth:tie),"M6 inode and birth both required")
 let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try! Data("A".utf8).write(to:file)
@@ -140,6 +153,16 @@ check(!cleanupLedger.takeDue(disabledID,token:disabledJob.token,now:tick(102),cl
 // Stage real bytes, then let the writer change only the original mtime.
 let stagingRoot=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try! FileManager.default.createDirectory(at:stagingRoot,withIntermediateDirectories:true)
+let chunkSource=stagingRoot.appendingPathComponent("chunk-source"), chunkTarget=stagingRoot.appendingPathComponent("chunk-copy")
+let chunkBytes=Data((0..<(2 * ScreenshotTrayModel.copyChunkSize + 17)).map { UInt8($0 % 251) })
+try! chunkBytes.write(to:chunkSource)
+let chunkFile=ScreenshotTrayModel.OpenFile(url:chunkSource)!
+check(chunkFile.copyChunks(to:chunkTarget,sourceURL:chunkSource),"bounded stage copies multiple chunks plus short tail")
+check((try! Data(contentsOf:chunkTarget))==chunkBytes,"bounded stage preserves bytes")
+check(!chunkFile.copyChunks(to:chunkTarget,sourceURL:chunkSource),"bounded stage refuses existing destination")
+try! FileManager.default.setAttributes([.modificationDate:oldMtime],ofItemAtPath:chunkSource.path)
+check(chunkFile.verifiedSnapshot(at:chunkSource)==nil,"same fd post-check detects same-size mtime change")
+check(!chunkFile.copyChunks(to:stagingRoot.appendingPathComponent("changed-copy"),sourceURL:chunkSource),"bounded stage refuses changed source")
 let stageSource=stagingRoot.appendingPathComponent("original"), stagedURL=stagingRoot.appendingPathComponent("staged")
 try! Data("verified bytes".utf8).write(to:stageSource)
 try! FileManager.default.setAttributes([.modificationDate:oldMtime],ofItemAtPath:stageSource.path)

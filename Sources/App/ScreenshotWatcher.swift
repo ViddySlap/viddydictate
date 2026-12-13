@@ -3,6 +3,28 @@ import ImageIO
 import AVFoundation
 import Darwin
 
+// Shared by arrivals and Show latest. Keep the O_NOFOLLOW descriptor open while
+// AVFoundation reads the path. Validate its identity immediately before handing
+// over the URL and reject the result if the path or descriptor changed afterwards.
+enum ScreenshotRecordingThumbnail {
+    enum Result { case frame(CGImage, ScreenshotTrayModel.Snapshot), changed, unavailable }
+    static func load(url: URL, file: ScreenshotTrayModel.OpenFile) -> Result {
+        guard file.verifiedSnapshot(at:url) != nil else { return .changed }
+        let asset=AVURLAsset(url:url)
+        var image: CGImage?
+        if asset.isReadable, CMTimeGetSeconds(asset.duration) > 0 {
+            let generator=AVAssetImageGenerator(asset:asset)
+            generator.appliesPreferredTrackTransform=true
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            image=try? generator.copyCGImage(at:.zero,actualTime:nil)
+        }
+        guard let after=file.verifiedSnapshot(at:url) else { return .changed }
+        guard let image else { return .unavailable }
+        return .frame(image,after)
+    }
+}
+
 // Facade and callbacks are main-only. Engine state and all folder I/O live on worker.
 final class ScreenshotWatcher {
     private let worker = DispatchQueue(label: "com.viddydictate.screenshot-watch", qos: .utility)
@@ -180,11 +202,17 @@ final class ScreenshotWatcher {
                     let readySize = isMovie ? ScreenshotWatcherModel.recordingStable(size:file.size,previousSize:candidate.size,unchangedFor:monotonicElapsed) : stable
                     if ScreenshotWatcherModel.shouldDecode(stable: readySize, firstSeen: candidate.firstSeen, modified: modified, now: now), readySize {
                         if isMovie {
-                            let asset = AVURLAsset(url:url)
-                            if asset.isReadable, CMTimeGetSeconds(asset.duration) > 0 {
-                                let generator = AVAssetImageGenerator(asset:asset)
-                                generator.appliesPreferredTrackTransform = true
-                                if let frame = try? generator.copyCGImage(at:.zero,actualTime:nil) { decoded = frame; recording = true }
+                            switch ScreenshotRecordingThumbnail.load(url:url,file:file) {
+                            case let .frame(frame,after):
+                                decoded=frame; recording=true; identity=after.identity; modified=after.modified
+                            case .changed:
+                                // A concurrent write or replacement must earn a fresh wait.
+                                candidate.size=file.restat()?.size ?? 0
+                                candidate.stableReads=0; candidate.lastRead=Date()
+                                candidate.unchangedSince=DispatchTime.now().uptimeNanoseconds
+                                pending[id]=candidate
+                                continue
+                            case .unavailable: break
                             }
                         } else if let data = file.readData(), let source = CGImageSourceCreateWithData(data as CFData, nil) {
                             decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)

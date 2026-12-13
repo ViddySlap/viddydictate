@@ -26,6 +26,12 @@ enum ScreenshotTrayModel {
     struct FileIdentity: Equatable { let inode: UInt64; let birth: Date }
     struct GestureTarget { let id: UUID; let identity: FileIdentity; let url: URL }
     struct Metadata { let identity: FileIdentity; let size: UInt64 }
+    struct Snapshot: Equatable { let identity: FileIdentity; let size: UInt64; let modified: Date }
+    static func unchanged(before: Snapshot, after: Snapshot?, pathIdentity: FileIdentity?) -> Bool {
+        after == before && pathIdentity == before.identity
+    }
+    static let copyChunkSize = 1024 * 1024
+    static func copyReadSize(remaining: UInt64) -> Int { Int(min(remaining, UInt64(copyChunkSize))) }
     // lstat needs directory search permission, not read permission on the entry.
     static func metadata(at url: URL) -> Metadata? {
         var info = stat()
@@ -57,6 +63,42 @@ enum ScreenshotTrayModel {
             modified = Self.modified(info)
         }
         deinit { close(fd) }
+        var snapshot: Snapshot { .init(identity:identity,size:size,modified:modified) }
+        func restat() -> Snapshot? {
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_size >= 0 else { return nil }
+            return .init(identity:Self.identity(info),size:UInt64(info.st_size),modified:Self.modified(info))
+        }
+        func verifiedSnapshot(at url: URL) -> Snapshot? {
+            let after = restat()
+            return ScreenshotTrayModel.unchanged(before:snapshot,after:after,pathIdentity:ScreenshotTrayModel.metadata(at:url)?.identity) ? after : nil
+        }
+        // Copy only the captured size, so an active writer cannot prolong staging.
+        // Handles short reads/writes and EINTR with one fixed-size buffer.
+        func copyChunks(to url: URL, sourceURL: URL) -> Bool {
+            guard lseek(fd,0,SEEK_SET) == 0 else { return false }
+            let output = open(url.path,O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,0o600)
+            guard output >= 0 else { return false }
+            defer { close(output) }
+            var remaining=size, buffer=[UInt8](repeating:0,count:ScreenshotTrayModel.copyChunkSize)
+            while remaining > 0 {
+                let count=buffer.withUnsafeMutableBytes { read(fd,$0.baseAddress!,ScreenshotTrayModel.copyReadSize(remaining:remaining)) }
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { return false }
+                var offset=0
+                while offset < count {
+                    let written=buffer.withUnsafeBytes { write(output,$0.baseAddress!.advanced(by:offset),count-offset) }
+                    if written < 0 && errno == EINTR { continue }
+                    guard written > 0 else { return false }
+                    offset += written
+                }
+                remaining -= UInt64(count)
+            }
+            var copied=stat()
+            guard fsync(output) == 0, fstat(output,&copied) == 0, copied.st_size >= 0,
+                  UInt64(copied.st_size) == size, verifiedSnapshot(at:sourceURL) != nil else { return false }
+            return true
+        }
         fileprivate static func identity(_ info: stat) -> FileIdentity {
 #if canImport(Darwin)
             let birth = info.st_birthtimespec
