@@ -5,7 +5,7 @@ import ImageIO
 
 // AppKit events, settings notifications and watcher callbacks all run on main.
 final class ScreenshotTrayController {
-    private struct DragFacts { let target: ScreenshotTrayModel.GestureTarget; let identity: ScreenshotCleanupModel.Identity; let size: UInt64; let modified: Date }
+    private struct DragFacts { let target: ScreenshotTrayModel.GestureTarget; let copy: ScreenshotCleanupModel.StagedCopy }
     private struct LiveItem {
         let id: UUID
         let url: URL
@@ -129,7 +129,7 @@ final class ScreenshotTrayController {
         watcher=w; w.start()
     }
     private func settingsChanged() {
-        if !Settings.screenshotTrayCleanup || !Settings.screenshotTrayEnabled { cleanupLedger.cancelAll(); dragFacts.removeAll() }
+        if !Settings.screenshotTrayCleanup || !Settings.screenshotTrayEnabled { cleanupLedger.cancelAll() }
         let durationChanged = lastDuration != Settings.screenshotTrayDurationSeconds
         lastDuration = Settings.screenshotTrayDurationSeconds
         sync()
@@ -214,13 +214,13 @@ final class ScreenshotTrayController {
             try FileManager.default.trashItem(at:item.url,resultingItemURL:nil); if current?.id == id { retireCurrent() } } catch { Log.write("screenshot tray: could not move item to Trash") }
         case "copyPath": SyntheticPasteboard.write(item.url.path)
         case "copyImage": if let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity, let data=file.readData(), let image=NSImage(data:data), let tiff=image.tiffRepresentation, let rep=NSBitmapImageRep(data:tiff), let png=rep.representation(using:.png,properties:[:]), valid(item) { SyntheticPasteboard.writePNG(png) }
-        case "drag": if let staged=stage(item) { panel.startDragging(staged:staged,id:id,started:Date()) }
+        case "drag": if let staged=stage(item) { panel.startDragging(staged:staged,id:id) }
         default: break
         }
     }
     private func stage(_ item:ScreenshotTrayModel.GestureTarget)->URL? {
         guard let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity else { Log.write("screenshot tray: refused drag for missing or replaced item"); return nil }
-        let before=DragFacts(target:item,identity:.init(inode:file.identity.inode,birth:file.identity.birth),size:file.size,modified:file.modified)
+        let before=ScreenshotCleanupModel.Snapshot(file)
         let bundle=Bundle.main.bundleIdentifier ?? "com.viddydictate.app", dragID=UUID(), dir=ScreenshotTrayModel.dragDirectory(home:FileManager.default.homeDirectoryForCurrentUser,bundleID:bundle,id:dragID), target=dir.appendingPathComponent(item.url.lastPathComponent), sidecar=dir.appendingPathComponent(".deadline")
         do {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
@@ -229,54 +229,40 @@ final class ScreenshotTrayController {
             }
             try data.write(to:target,options:.atomic)
             try FileManager.default.setAttributes([.modificationDate:file.modified],ofItemAtPath:target.path)
-            guard (try target.resourceValues(forKeys:[.fileSizeKey])).fileSize == data.count else {
+            let after=ScreenshotTrayModel.OpenFile(url:item.url).map { ScreenshotCleanupModel.Snapshot($0) }
+            guard let copy=ScreenshotCleanupModel.verifiedCopy(at:target,byteCount:data.count,before:before,after:after) else {
                 try? FileManager.default.removeItem(at:dir); Log.write("screenshot tray: failed to stage drag copy"); return nil
-            }
-            guard let after=ScreenshotTrayModel.OpenFile(url:item.url), after.identity == file.identity,
-                  after.size == before.size, after.modified == before.modified else {
-                try? FileManager.default.removeItem(at:dir); Log.write("screenshot tray: refused drag for changed source"); return nil
             }
             let deadline=ScreenshotTrayModel.sidecarDeadline(Date())
             let size=String(file.size), modified=String(file.modified.timeIntervalSince1970)
             try "\(deadline.timeIntervalSince1970)\n\(size)\n\(modified)".write(to:sidecar,atomically:true,encoding:.utf8)
-            if Settings.screenshotTrayCleanup { dragFacts[item.id]=before }
+            dragFacts[item.id]=DragFacts(target:item,copy:copy)
             scheduleRemoval(dir:dir,deadline:deadline)
-            return target
+            return copy.url
         } catch { try? FileManager.default.removeItem(at:dir); Log.write("screenshot tray: failed to stage drag copy"); return nil }
     }
     private func dragEnded(id:UUID,point:NSPoint,operation:NSDragOperation,started:Date) {
         guard let facts=dragFacts.removeValue(forKey:id), Settings.screenshotTrayCleanup, Settings.screenshotTrayEnabled,
               let now=ScreenshotTrayModel.OpenFile(url:facts.target.url) else { return }
         let appRects=NSApp.windows.filter { $0.isVisible }.map { $0.frame }.map { ScreenshotCleanupModel.Rect(x:$0.minX,y:$0.minY,width:$0.width,height:$0.height) }
-        guard let windowRows=CGWindowListCopyWindowInfo(.optionOnScreenOnly,kCGNullWindowID) as? [[String:Any]],
-              let mainScreen=NSScreen.main else { return }
-        var foreignRects: [ScreenshotCleanupModel.Rect] = []
-        for row in windowRows {
-            guard let owner=row[kCGWindowOwnerPID as String] as? pid_t else { return }
-            if owner == getpid() { continue }
-            guard let bounds=row[kCGWindowBounds as String] as? [String:CGFloat],
-                  let x=bounds["X"],let y=bounds["Y"],let w=bounds["Width"],let h=bounds["Height"] else { return }
-            let convertedY=mainScreen.frame.maxY - y - h
-            foreignRects.append(ScreenshotCleanupModel.Rect(x:x,y:convertedY,width:w,height:h))
-        }
-        let evidence=ScreenshotCleanupModel.Evidence(itemID:id,operation:operation == .copy ? .copy : .none,
-            endpoint:.init(x:point.x,y:point.y),visibleViddyWindows:appRects,visibleExternalWindows:foreignRects,windowListComplete:true,
-            identityAtDisplay:.init(inode:facts.target.identity.inode,birth:facts.target.identity.birth),identityBeforeStage:facts.identity,
-            identityAfterStage:facts.identity,identityAtDrop:.init(inode:now.identity.inode,birth:now.identity.birth),
-            sizeBeforeStage:facts.size,sizeAfterStage:facts.size,sizeAtDrop:now.size,
-            modifiedBeforeStage:facts.modified,modifiedAfterStage:facts.modified,modifiedAtDrop:now.modified,
+        let evidence=ScreenshotCleanupModel.Evidence(itemID:id,operation:operation == .copy ? .copy : .none,trigger:.drag,
+            endpoint:.init(x:point.x,y:point.y),visibleViddyWindows:appRects,
+            identityAtDisplay:.init(inode:facts.target.identity.inode,birth:facts.target.identity.birth),identityBeforeStage:facts.copy.before.identity,
+            identityAfterStage:facts.copy.after?.identity,identityAtDrop:.init(inode:now.identity.inode,birth:now.identity.birth),
+            sizeBeforeStage:facts.copy.before.size,sizeAfterStage:facts.copy.after?.size,sizeAtDrop:now.size,
+            modifiedBeforeStage:facts.copy.before.modified,modifiedAfterStage:facts.copy.after?.modified,modifiedAtDrop:now.modified,
             dragStarted:started,cleanupEnabled:Settings.screenshotTrayCleanup,trayEnabled:Settings.screenshotTrayEnabled)
-        guard ScreenshotCleanupModel.shouldArm(evidence), let pending=cleanupLedger.arm(id,at:Date()) else { return }
-        DispatchQueue.main.asyncAfter(deadline:.now()+2) { [weak self] in
-            guard let self,self.cleanupLedger.takeDue(id,now:Date(),cleanupEnabled:Settings.screenshotTrayCleanup,trayEnabled:Settings.screenshotTrayEnabled),
+        guard ScreenshotCleanupModel.shouldArm(evidence), let pending=cleanupLedger.arm(id,at:.now()) else { return }
+        DispatchQueue.main.asyncAfter(deadline:pending.deadline) { [weak self] in
+            guard let self,self.cleanupLedger.takeDue(id,token:pending.token,now:.now(),cleanupEnabled:Settings.screenshotTrayCleanup,trayEnabled:Settings.screenshotTrayEnabled),
                   self.valid(facts.target),
                   let final=ScreenshotTrayModel.OpenFile(url:facts.target.url),
-                  final.identity.inode==facts.identity.inode,final.identity.birth==facts.identity.birth,
-                  final.size==facts.size,final.modified==facts.modified else { return }
+                  final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
+                  final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
+                  self.cleanupLedger.markRequested(id) else { return }
             do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); if self.current?.id==id { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
-        _ = pending
     }
     private func scheduleRemoval(dir:URL,deadline:Date) {
         // Captures this staging directory and its persisted deadline, never a tray item.

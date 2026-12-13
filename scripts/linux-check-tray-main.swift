@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
 let testHome=URL(fileURLWithPath:"/tmp/vdtray-home",isDirectory:true)
@@ -78,8 +79,8 @@ try! FileManager.default.removeItem(at:file)
 check(ScreenshotTrayModel.remainingLifetime(deadline:ScreenshotTrayModel.sidecarDeadline(now),now:now.addingTimeInterval(3600)) == 23*3600,"M11 relaunch schedules remaining 23 hours")
 check(ScreenshotTrayModel.remainingLifetime(deadline:now,now:now.addingTimeInterval(1)) == 0,"M11 overdue removal immediate")
 let cleanID=UUID(), identity=ScreenshotCleanupModel.Identity(inode:41,birth:zero), dragStart=Date(timeIntervalSince1970:1000), oldMtime=dragStart.addingTimeInterval(-30)
-func cleanupEvidence(trigger:ScreenshotCleanupModel.Trigger = .drag, operation:ScreenshotCleanupModel.Operation = .copy, endpoint:ScreenshotCleanupModel.Point = .init(x:50,y:50), app:[ScreenshotCleanupModel.Rect] = [], external:[ScreenshotCleanupModel.Rect] = [], windowListComplete:Bool = true, display:ScreenshotCleanupModel.Identity = identity, before:ScreenshotCleanupModel.Identity = identity, after:ScreenshotCleanupModel.Identity = identity, drop:ScreenshotCleanupModel.Identity? = identity, sizeBefore:UInt64 = 100, sizeAfter:UInt64 = 100, sizeDrop:UInt64? = 100, mtimeBefore:Date = oldMtime, mtimeAfter:Date = oldMtime, mtimeDrop:Date? = oldMtime, started:Date = dragStart, cleanup:Bool = true, tray:Bool = true) -> ScreenshotCleanupModel.Evidence {
-    .init(itemID:cleanID,operation:operation,trigger:trigger,endpoint:endpoint,visibleViddyWindows:app,visibleExternalWindows:external,windowListComplete:windowListComplete,identityAtDisplay:display,identityBeforeStage:before,identityAfterStage:after,identityAtDrop:drop,sizeBeforeStage:sizeBefore,sizeAfterStage:sizeAfter,sizeAtDrop:sizeDrop,modifiedBeforeStage:mtimeBefore,modifiedAfterStage:mtimeAfter,modifiedAtDrop:mtimeDrop,dragStarted:started,cleanupEnabled:cleanup,trayEnabled:tray)
+func cleanupEvidence(trigger:ScreenshotCleanupModel.Trigger = .drag, operation:ScreenshotCleanupModel.Operation = .copy, endpoint:ScreenshotCleanupModel.Point = .init(x:50,y:50), app:[ScreenshotCleanupModel.Rect] = [], display:ScreenshotCleanupModel.Identity = identity, before:ScreenshotCleanupModel.Identity = identity, after:ScreenshotCleanupModel.Identity = identity, drop:ScreenshotCleanupModel.Identity? = identity, sizeBefore:UInt64 = 100, sizeAfter:UInt64 = 100, sizeDrop:UInt64? = 100, mtimeBefore:Date = oldMtime, mtimeAfter:Date = oldMtime, mtimeDrop:Date? = oldMtime, started:Date = dragStart, cleanup:Bool = true, tray:Bool = true) -> ScreenshotCleanupModel.Evidence {
+    .init(itemID:cleanID,operation:operation,trigger:trigger,endpoint:endpoint,visibleViddyWindows:app,identityAtDisplay:display,identityBeforeStage:before,identityAfterStage:after,identityAtDrop:drop,sizeBeforeStage:sizeBefore,sizeAfterStage:sizeAfter,sizeAtDrop:sizeDrop,modifiedBeforeStage:mtimeBefore,modifiedAfterStage:mtimeAfter,modifiedAtDrop:mtimeDrop,dragStarted:started,cleanupEnabled:cleanup,trayEnabled:tray)
 }
 let viddyWindow=[ScreenshotCleanupModel.Rect(x:0,y:0,width:100,height:100)]
 let foreignWindow=[ScreenshotCleanupModel.Rect(x:40,y:40,width:20,height:20)]
@@ -89,8 +90,8 @@ for trigger in [ScreenshotCleanupModel.Trigger.show,.timeout,.dismiss,.replaceme
     check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(trigger:trigger)),"cleanup never arms for \(trigger)")
 }
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(app:viddyWindow)),"cleanup ignores ViddyDictate window drop")
-check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(external:foreignWindow)),"cleanup conservatively keeps source under another visible window")
-check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(windowListComplete:false)),"cleanup fails closed when window list is incomplete")
+check(foreignWindow[0].contains(.init(x:50,y:50)) && ScreenshotCleanupModel.shouldArm(cleanupEvidence()),"M2 external receiver window does not veto a copy outside ViddyDictate")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(app:viddyWindow)),"M2 overlapping ViddyDictate frame still vetoes external receiver")
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(cleanup:false)) && !ScreenshotCleanupModel.shouldArm(cleanupEvidence(tray:false)),"cleanup setting and tray off never arm")
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(display:.init(inode:42,birth:zero))),"cleanup requires displayed identity")
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(before:.init(inode:42,birth:zero))),"cleanup requires pre-stage identity")
@@ -103,16 +104,56 @@ check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:oldMtime.add
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeAfter:oldMtime.addingTimeInterval(1))),"cleanup requires post-stage mtime match")
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeDrop:nil)),"cleanup requires current mtime")
 check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:dragStart.addingTimeInterval(-29.999),mtimeAfter:dragStart.addingTimeInterval(-29.999),mtimeDrop:dragStart.addingTimeInterval(-29.999))),"cleanup requires at least 30 seconds age")
+func tick(_ seconds: Double) -> DispatchTime { DispatchTime(uptimeNanoseconds:UInt64(seconds * 1_000_000_000)) }
 var cleanupLedger=ScreenshotCleanupModel.Ledger()
-check(cleanupLedger.arm(cleanID,at:dragStart)?.deadline == dragStart.addingTimeInterval(2),"cleanup wait is two seconds")
-check(cleanupLedger.arm(cleanID,at:dragStart) == nil,"cleanup allows one pending request per item")
-check(!cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(1.99),cleanupEnabled:true,trayEnabled:true),"cleanup does not request before deadline")
-check(cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(2),cleanupEnabled:true,trayEnabled:true),"cleanup requests at deadline")
-check(cleanupLedger.arm(cleanID,at:dragStart) == nil && !cleanupLedger.takeDue(cleanID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"cleanup never requests twice")
-let cancelID=UUID(); _=cleanupLedger.arm(cancelID,at:dragStart); cleanupLedger.cancel(cancelID)
-check(!cleanupLedger.takeDue(cancelID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"cleanup-off cancellation removes pending request")
-let trayCancelID=UUID(); _=cleanupLedger.arm(trayCancelID,at:dragStart); cleanupLedger.cancelAll()
-check(!cleanupLedger.takeDue(trayCancelID,now:dragStart.addingTimeInterval(3),cleanupEnabled:true,trayEnabled:true),"tray-off or quit cancellation removes pending requests")
+let firstJob=cleanupLedger.arm(cleanID,at:tick(100))!
+check(firstJob.deadline == tick(102),"M7 monotonic deadline is two elapsed seconds")
+check(cleanupLedger.arm(cleanID,at:tick(100)) == nil,"cleanup allows one pending request per item")
+check(!cleanupLedger.takeDue(cleanID,token:firstJob.token,now:tick(101.99),cleanupEnabled:true,trayEnabled:true) && cleanupLedger.pending[cleanID]?.token == firstJob.token,"M7 early callback preserves pending job")
+// File timestamps use wall time; the request deadline has no Date input.
+let backwardWallClock=dragStart.addingTimeInterval(-3600)
+check(backwardWallClock < dragStart && cleanupLedger.takeDue(cleanID,token:firstJob.token,now:tick(102),cleanupEnabled:true,trayEnabled:true),"M7 backward wall clock cannot delay elapsed deadline")
+check(!cleanupLedger.requested.contains(cleanID),"M5 taking due job does not claim a Trash request")
+// Simulate a failed final metadata check: no Trash, so the next stable drag can arm.
+let secondJob=cleanupLedger.arm(cleanID,at:tick(140))!
+check(!cleanupLedger.takeDue(cleanID,token:firstJob.token,now:tick(200),cleanupEnabled:true,trayEnabled:true) && cleanupLedger.pending[cleanID]?.token == secondJob.token,"M8 old callback cannot consume later drag even past both deadlines")
+check(cleanupLedger.takeDue(cleanID,token:secondJob.token,now:tick(142),cleanupEnabled:true,trayEnabled:true),"M5 later stable drag remains eligible after failed final check")
+check(cleanupLedger.markRequested(cleanID) && cleanupLedger.requested.contains(cleanID),"M5 record request only when Trash is issued")
+check(cleanupLedger.arm(cleanID,at:tick(150)) == nil && !cleanupLedger.markRequested(cleanID),"cleanup never requests twice including failed Trash")
+let cancelID=UUID(), cancelled=cleanupLedger.arm(cancelID,at:tick(100))!
+cleanupLedger.cancel(cancelID)
+let rearmed=cleanupLedger.arm(cancelID,at:tick(110))!
+check(cancelled.token != rearmed.token,"M8 cancellation removes old token; rearm gets unique token")
+check(!cleanupLedger.takeDue(cancelID,token:cancelled.token,now:tick(200),cleanupEnabled:true,trayEnabled:true) && cleanupLedger.pending[cancelID]?.token == rearmed.token,"M8 cancelled closure cannot claim re-enabled job")
+check(!cleanupLedger.takeDue(cancelID,token:rearmed.token,now:tick(111),cleanupEnabled:true,trayEnabled:true) && cleanupLedger.pending[cancelID] != nil,"M8 early firing does not consume later request")
+check(cleanupLedger.takeDue(cancelID,token:rearmed.token,now:tick(112),cleanupEnabled:true,trayEnabled:true),"M8 current token can claim current job")
+let trayCancelID=UUID(), trayJob=cleanupLedger.arm(trayCancelID,at:tick(100))!
+cleanupLedger.cancelAll()
+check(!cleanupLedger.takeDue(trayCancelID,token:trayJob.token,now:tick(103),cleanupEnabled:true,trayEnabled:true),"tray-off or quit cancellation removes pending requests")
+let disabledID=UUID(), disabledJob=cleanupLedger.arm(disabledID,at:tick(100))!
+check(!cleanupLedger.takeDue(disabledID,token:disabledJob.token,now:tick(102),cleanupEnabled:false,trayEnabled:true) && !cleanupLedger.requested.contains(disabledID),"M5 disabled callback never records a request")
+// Stage real bytes, then let the writer change only the original mtime.
+let stagingRoot=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+try! FileManager.default.createDirectory(at:stagingRoot,withIntermediateDirectories:true)
+let stageSource=stagingRoot.appendingPathComponent("original"), stagedURL=stagingRoot.appendingPathComponent("staged")
+try! Data("verified bytes".utf8).write(to:stageSource)
+try! FileManager.default.setAttributes([.modificationDate:oldMtime],ofItemAtPath:stageSource.path)
+let stageFile=ScreenshotTrayModel.OpenFile(url:stageSource)!, stageBefore=ScreenshotCleanupModel.Snapshot(stageFile)
+let bytes=stageFile.readData()!
+try! bytes.write(to:stagedURL,options:.atomic)
+try! FileManager.default.setAttributes([.modificationDate:oldMtime.addingTimeInterval(1)],ofItemAtPath:stageSource.path)
+let stageAfter=ScreenshotCleanupModel.Snapshot(ScreenshotTrayModel.OpenFile(url:stageSource)!)
+let staged=ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count,before:stageBefore,after:stageAfter)
+check(stageAfter.modified != stageBefore.modified && staged?.url == stagedURL && (try! Data(contentsOf:stagedURL)) == bytes,"M4 cleanup-off mtime change after complete copy keeps verified drag URL")
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeAfter:stageAfter.modified)),"M4 source change disqualifies cleanup at drag end")
+check(ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count+1,before:stageBefore,after:stageAfter) == nil,"M4 incomplete staging still refuses drag")
+let stableCopy=ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count,before:stageBefore,after:stageBefore)!
+// Staging evidence is independent of the setting; only the live end value is passed.
+var liveCleanup=false
+check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:stableCopy.before.modified,mtimeAfter:stableCopy.after!.modified,mtimeDrop:stableCopy.before.modified,cleanup:liveCleanup)),"M6 disabled end setting keeps original")
+liveCleanup=true
+check(ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:stableCopy.before.modified,mtimeAfter:stableCopy.after!.modified,mtimeDrop:stableCopy.before.modified,cleanup:liveCleanup)),"M6 evidence retained while off allows setting enabled at drag end")
+try! FileManager.default.removeItem(at:stagingRoot)
 // Round 2: exercise policies used by the actual worker and panel.
 watermark.resetForFolderChange()
 check(watermark.admit(birth:zero,name:"only arrival"),"R2 M4 folder change resets watermark")

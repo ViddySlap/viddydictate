@@ -24,7 +24,7 @@ final class ScreenshotTrayPanel: NSPanel {
     }
     func resetInteractions() { canvas.resetInteractions() }
     func clearDisplay() { canvas.clearDisplay() }
-    func startDragging(staged:URL,id:UUID,started:Date) { canvas.startDragging(staged:staged,id:id,started:started) }
+    func startDragging(staged:URL,id:UUID) { canvas.startDragging(staged:staged,id:id) }
 }
 
 private final class TrayInteractiveView: NSView {
