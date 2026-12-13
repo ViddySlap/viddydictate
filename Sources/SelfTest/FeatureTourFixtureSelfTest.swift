@@ -120,9 +120,9 @@ enum FeatureTourFixtureSelfTest {
 
     private static func checkPageShape(_ pages: [FeatureTourPage], _ r: SelfTestReporter) {
         let ids = pages.map(\.id)
-        r.record("the 13 pages, in order",
+        r.record("the 14 pages, in order",
                  ids == ["welcome", "permissions", "dictation", "bullseye", "cleanup", "ask-back", "providers",
-                         "local-models", "selection", "web-answers", "sticky-notes", "skills", "staying-current"],
+                         "local-models", "selection", "web-answers", "sticky-notes", "screenshot-tray", "skills", "staying-current"],
                  ids.joined(separator: ","))
         r.record("every page has a title and a body", pages.allSatisfy { !$0.title.isEmpty && !$0.body.isEmpty })
         let live = pages.compactMap { page in page.liveStatus.map { "\(page.id)=\($0.rawValue)" } }

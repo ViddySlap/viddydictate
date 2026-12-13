@@ -356,6 +356,7 @@ enum FeatureTourKeyboardSelfTest {
         ("selection", ["wakeup", "cleanupSelection", "email"]),
         ("web-answers", ["wakeup", "searchLocal", "searchGemini"]),
         ("sticky-notes", ["wakeup", "notes"]),
+        ("screenshot-tray", []),
         ("skills", []),
         ("staying-current", []),
     ]

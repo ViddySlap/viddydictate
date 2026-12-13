@@ -10,7 +10,7 @@ import Cocoa
 /// would otherwise fight the running app for the keyboard event tap. Every live fact is the render gate's stub
 /// (`FeatureTourRenderCases.controller()`), so nothing is measured, started or opened, and no tap is installed.
 ///
-/// For each of the 13 pages it prints one line with the window number, then holds the page for `seconds`
+/// For each of the 14 pages it prints one line with the window number, then holds the page for `seconds`
 /// (default 1), so a second shell can run the printed `screencapture -o -l <windowNumber> <file>`. It also tries
 /// an in-process capture of that window with `CGWindowListCreateImage` and says whether it worked: that call can
 /// need Screen Recording permission, and newer SDKs mark it unavailable, so it is looked up at run time and its
