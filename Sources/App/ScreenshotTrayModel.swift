@@ -25,10 +25,20 @@ enum ScreenshotTrayModel {
     }
     struct FileIdentity: Equatable { let inode: UInt64; let birth: Date }
     struct GestureTarget { let id: UUID; let identity: FileIdentity; let url: URL }
-    struct Metadata { let identity: FileIdentity; let size: UInt64 }
+    typealias Metadata = Snapshot
     struct Snapshot: Equatable { let identity: FileIdentity; let size: UInt64; let modified: Date }
-    static func unchanged(before: Snapshot, after: Snapshot?, pathIdentity: FileIdentity?) -> Bool {
-        after == before && pathIdentity == before.identity
+    static func unchanged(before: Snapshot, after: Snapshot?, pathSnapshot: Snapshot?) -> Bool {
+        after == before && pathSnapshot == after
+    }
+    static func gestureIsCurrent(itemID: UUID?, expectedID: UUID, gestureID: UUID?, expectedGestureID: UUID) -> Bool {
+        itemID == expectedID && gestureID == expectedGestureID
+    }
+    // Main cancels; the staging worker reads between chunks. No AppKit state crosses queues.
+    final class StageCancellation {
+        private let lock = NSLock()
+        private var cancelled = false
+        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     }
     static let copyChunkSize = 1024 * 1024
     static func copyReadSize(remaining: UInt64) -> Int { Int(min(remaining, UInt64(copyChunkSize))) }
@@ -36,7 +46,7 @@ enum ScreenshotTrayModel {
     static func metadata(at url: URL) -> Metadata? {
         var info = stat()
         guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size >= 0 else { return nil }
-        return Metadata(identity: OpenFile.identity(info), size: UInt64(info.st_size))
+        return Metadata(identity: OpenFile.identity(info), size: UInt64(info.st_size), modified: OpenFile.modified(info))
     }
     // Identity, metadata and bytes belong to one O_NOFOLLOW open. O_EVTONLY
     // permits vnode observation of unreadable candidates on macOS; it is never read.
@@ -71,22 +81,26 @@ enum ScreenshotTrayModel {
         }
         func verifiedSnapshot(at url: URL) -> Snapshot? {
             let after = restat()
-            return ScreenshotTrayModel.unchanged(before:snapshot,after:after,pathIdentity:ScreenshotTrayModel.metadata(at:url)?.identity) ? after : nil
+            let pathSnapshot = ScreenshotTrayModel.metadata(at:url)
+            return ScreenshotTrayModel.unchanged(before:snapshot,after:after,pathSnapshot:pathSnapshot) ? after : nil
         }
         // Copy only the captured size, so an active writer cannot prolong staging.
         // Handles short reads/writes and EINTR with one fixed-size buffer.
-        func copyChunks(to url: URL, sourceURL: URL) -> Bool {
-            guard lseek(fd,0,SEEK_SET) == 0 else { return false }
+        func copyChunks(to url: URL, sourceURL: URL, cancelled: () -> Bool = { false }) -> Bool {
+            guard !cancelled(), lseek(fd,0,SEEK_SET) == 0 else { return false }
             let output = open(url.path,O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,0o600)
             guard output >= 0 else { return false }
-            defer { close(output) }
+            var complete = false
+            defer { close(output); if !complete { try? FileManager.default.removeItem(at:url) } }
             var remaining=size, buffer=[UInt8](repeating:0,count:ScreenshotTrayModel.copyChunkSize)
             while remaining > 0 {
+                guard !cancelled() else { return false }
                 let count=buffer.withUnsafeMutableBytes { read(fd,$0.baseAddress!,ScreenshotTrayModel.copyReadSize(remaining:remaining)) }
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { return false }
                 var offset=0
                 while offset < count {
+                    guard !cancelled() else { return false }
                     let written=buffer.withUnsafeBytes { write(output,$0.baseAddress!.advanced(by:offset),count-offset) }
                     if written < 0 && errno == EINTR { continue }
                     guard written > 0 else { return false }
@@ -95,8 +109,9 @@ enum ScreenshotTrayModel {
                 remaining -= UInt64(count)
             }
             var copied=stat()
-            guard fsync(output) == 0, fstat(output,&copied) == 0, copied.st_size >= 0,
-                  UInt64(copied.st_size) == size, verifiedSnapshot(at:sourceURL) != nil else { return false }
+            guard !cancelled(), fsync(output) == 0, !cancelled(), fstat(output,&copied) == 0, copied.st_size >= 0,
+                  UInt64(copied.st_size) == size, verifiedSnapshot(at:sourceURL) != nil, !cancelled() else { return false }
+            complete = true
             return true
         }
         fileprivate static func identity(_ info: stat) -> FileIdentity {
@@ -107,7 +122,7 @@ enum ScreenshotTrayModel {
 #endif
             return FileIdentity(inode: UInt64(info.st_ino), birth: Date(timeIntervalSince1970: Double(birth.tv_sec) + Double(birth.tv_nsec) / 1_000_000_000))
         }
-        private static func modified(_ info: stat) -> Date {
+        fileprivate static func modified(_ info: stat) -> Date {
 #if canImport(Darwin)
             let time = info.st_mtimespec
 #else

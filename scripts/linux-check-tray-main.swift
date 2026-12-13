@@ -73,16 +73,17 @@ check(!watermark.admit(birth:zero,name:"older") && !watermark.admit(birth:tie,na
 check(watermark.admit(birth:tie.addingTimeInterval(1),name:"fresh"),"M15 new capture after retirement")
 let identityA=ScreenshotTrayModel.FileIdentity(inode:4,birth:zero)
 let snapshot=ScreenshotTrayModel.Snapshot(identity:identityA,size:123,modified:tie)
-check(ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:identityA),"recording unchanged descriptor and path pass")
-check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:.init(inode:5,birth:zero)),"recording path replacement rejects decoded frame")
-check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathIdentity:nil),"recording missing path rejects decoded frame")
-check(!ScreenshotTrayModel.unchanged(before:snapshot,after:nil,pathIdentity:identityA),"recording failed fstat rejects frame")
+check(ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathSnapshot:snapshot),"recording unchanged descriptor and path pass")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathSnapshot:.init(identity:.init(inode:5,birth:zero),size:123,modified:tie)),"recording path replacement rejects decoded frame")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathSnapshot:nil),"recording missing path rejects decoded frame")
+check(!ScreenshotTrayModel.unchanged(before:snapshot,after:nil,pathSnapshot:snapshot),"recording failed fstat rejects frame")
 for changed in [ScreenshotTrayModel.Snapshot(identity:.init(inode:5,birth:zero),size:123,modified:tie),
                 .init(identity:.init(inode:4,birth:tie),size:123,modified:tie),
                 .init(identity:identityA,size:124,modified:tie),
                 .init(identity:identityA,size:122,modified:tie),
                 .init(identity:identityA,size:123,modified:zero)] {
-    check(!ScreenshotTrayModel.unchanged(before:snapshot,after:changed,pathIdentity:identityA),"recording identity size or mtime mutation restarts wait")
+    check(!ScreenshotTrayModel.unchanged(before:snapshot,after:changed,pathSnapshot:snapshot),"recording identity size or mtime mutation restarts wait")
+    check(!ScreenshotTrayModel.unchanged(before:snapshot,after:snapshot,pathSnapshot:changed),"R2 M3 final lstat identity size or mtime mutation restarts wait")
 }
 check(ScreenshotTrayModel.copyReadSize(remaining:0)==0 && ScreenshotTrayModel.copyReadSize(remaining:1)==1 && ScreenshotTrayModel.copyReadSize(remaining:1_048_577)==1_048_576 && ScreenshotTrayModel.copyReadSize(remaining:UInt64.max)==1_048_576,"stage planner bounds even huge recordings to 1 MiB")
 check(identityA != ScreenshotTrayModel.FileIdentity(inode:5,birth:zero) && identityA != ScreenshotTrayModel.FileIdentity(inode:4,birth:tie),"M6 inode and birth both required")
@@ -160,6 +161,19 @@ let chunkFile=ScreenshotTrayModel.OpenFile(url:chunkSource)!
 check(chunkFile.copyChunks(to:chunkTarget,sourceURL:chunkSource),"bounded stage copies multiple chunks plus short tail")
 check((try! Data(contentsOf:chunkTarget))==chunkBytes,"bounded stage preserves bytes")
 check(!chunkFile.copyChunks(to:chunkTarget,sourceURL:chunkSource),"bounded stage refuses existing destination")
+let abandonedTarget=stagingRoot.appendingPathComponent("abandoned")
+let cancellation=ScreenshotTrayModel.StageCancellation()
+var cancelChecks=0
+check(!chunkFile.copyChunks(to:abandonedTarget,sourceURL:chunkSource,cancelled:{
+    cancelChecks += 1
+    if cancelChecks == 4 { cancellation.cancel() }
+    return cancellation.isCancelled
+}),"R2 S1 abandon between chunks")
+check(cancelChecks == 4 && !FileManager.default.fileExists(atPath:abandonedTarget.path),"R2 S1 abandoned partial output removed before next copy")
+let nextTarget=stagingRoot.appendingPathComponent("next-drag")
+check(chunkFile.copyChunks(to:nextTarget,sourceURL:chunkSource) && (try! Data(contentsOf:nextTarget)) == chunkBytes,"R2 S1 next drag succeeds after abandon")
+let queuedTarget=stagingRoot.appendingPathComponent("queued-abandon")
+check(!chunkFile.copyChunks(to:queuedTarget,sourceURL:chunkSource,cancelled:{ cancellation.isCancelled }) && !FileManager.default.fileExists(atPath:queuedTarget.path),"R2 S1 cancelled queued stage creates no output")
 try! FileManager.default.setAttributes([.modificationDate:oldMtime],ofItemAtPath:chunkSource.path)
 check(chunkFile.verifiedSnapshot(at:chunkSource)==nil,"same fd post-check detects same-size mtime change")
 check(!chunkFile.copyChunks(to:stagingRoot.appendingPathComponent("changed-copy"),sourceURL:chunkSource),"bounded stage refuses changed source")
@@ -167,13 +181,15 @@ let stageSource=stagingRoot.appendingPathComponent("original"), stagedURL=stagin
 try! Data("verified bytes".utf8).write(to:stageSource)
 try! FileManager.default.setAttributes([.modificationDate:oldMtime],ofItemAtPath:stageSource.path)
 let stageFile=ScreenshotTrayModel.OpenFile(url:stageSource)!, stageBefore=ScreenshotCleanupModel.Snapshot(stageFile)
-let bytes=stageFile.readData()!
-try! bytes.write(to:stagedURL,options:.atomic)
+check(stageFile.copyChunks(to:stagedURL,sourceURL:stageSource),"R2 M2 actual staging copy verified before writer changes")
+let bytes=try! Data(contentsOf:stagedURL)
 try! FileManager.default.setAttributes([.modificationDate:oldMtime.addingTimeInterval(1)],ofItemAtPath:stageSource.path)
 let stageAfter=ScreenshotCleanupModel.Snapshot(ScreenshotTrayModel.OpenFile(url:stageSource)!)
 let staged=ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count,before:stageBefore,after:stageAfter)
 check(stageAfter.modified != stageBefore.modified && staged?.url == stagedURL && (try! Data(contentsOf:stagedURL)) == bytes,"M4 cleanup-off mtime change after complete copy keeps verified drag URL")
-check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeAfter:stageAfter.modified)),"M4 source change disqualifies cleanup at drag end")
+for cleanup in [false, true] {
+    check(staged?.url == stagedURL && !ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeAfter:stageAfter.modified,cleanup:cleanup)),"R2 M2 mtime change keeps drag and original with cleanup \(cleanup)")
+}
 check(ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count+1,before:stageBefore,after:stageAfter) == nil,"M4 incomplete staging still refuses drag")
 let stableCopy=ScreenshotCleanupModel.verifiedCopy(at:stagedURL,byteCount:bytes.count,before:stageBefore,after:stageBefore)!
 // Staging evidence is independent of the setting; only the live end value is passed.
@@ -182,6 +198,18 @@ check(!ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:stableCopy.b
 liveCleanup=true
 check(ScreenshotCleanupModel.shouldArm(cleanupEvidence(mtimeBefore:stableCopy.before.modified,mtimeAfter:stableCopy.after!.modified,mtimeDrop:stableCopy.before.modified,cleanup:liveCleanup)),"M6 evidence retained while off allows setting enabled at drag end")
 try! FileManager.default.removeItem(at:stagingRoot)
+// Slice 4 repair round 2: gesture validity has no expiry-token dependency.
+let gestureID=UUID()
+for expiryToken in [itemToken, replacementToken] {
+    check(ScreenshotTrayModel.gestureIsCurrent(itemID:itemID,expectedID:itemID,gestureID:gestureID,expectedGestureID:gestureID),"R2 M1 gesture survives expiry token \(expiryToken)")
+}
+check(!ScreenshotTrayModel.gestureIsCurrent(itemID:UUID(),expectedID:itemID,gestureID:gestureID,expectedGestureID:gestureID),"R2 M1 replacement item invalidates gesture")
+check(!ScreenshotTrayModel.gestureIsCurrent(itemID:itemID,expectedID:itemID,gestureID:UUID(),expectedGestureID:gestureID),"R2 M1 new same-item gesture invalidates old stage")
+check(!ScreenshotTrayModel.gestureIsCurrent(itemID:itemID,expectedID:itemID,gestureID:nil,expectedGestureID:gestureID),"R2 M1 release invalidates stage")
+for elapsed in [29.9, 30.0, 30.1, 31.6] {
+    check(ScreenshotWatcherModel.inspection(ready:false,firstSeen:zero,modified:zero.addingTimeInterval(29.9),now:zero.addingTimeInterval(elapsed),elapsed:elapsed) == (elapsed < 30 ? .retry : .expire),"R2 M4 changed decode uses normal expiry at \(elapsed)")
+}
+check(ScreenshotWatcherModel.inspection(ready:false,firstSeen:zero,modified:zero.addingTimeInterval(29.9),now:zero.addingTimeInterval(10),elapsed:30.1) == .expire,"R2 M4 monotonic expiry survives wall rollback")
 // Round 2: exercise policies used by the actual worker and panel.
 watermark.resetForFolderChange()
 check(watermark.admit(birth:zero,name:"only arrival"),"R2 M4 folder change resets watermark")

@@ -26,6 +26,7 @@ final class ScreenshotTrayController {
     private let imageLoader=DispatchQueue(label:"com.viddydictate.tray-latest",qos:.utility)
     private let stageWorker=DispatchQueue(label:"com.viddydictate.tray-stage",qos:.utility)
     private var stageToken=UUID()
+    private var stageCancellation: ScreenshotTrayModel.StageCancellation?
     private var current: LiveItem?
     private var watermark=ScreenshotTrayModel.Watermark()
     private var observer: NSObjectProtocol?
@@ -45,6 +46,7 @@ final class ScreenshotTrayController {
         panel.onAction = { [weak self] action,target in self?.perform(action,target:target) }
         panel.onHover = { [weak self] in self?.hover($0) }
         panel.onDragEnded = { [weak self] id,point,operation,started in self?.dragEnded(id:id,point:point,operation:operation,started:started) }
+        panel.onGestureInvalidated = { [weak self] in self?.cancelStage() }
         sweepStagedCopies()
         escapeMonitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
             if event.keyCode == 53, let self, let item=self.current, item.enlarged {
@@ -67,7 +69,7 @@ final class ScreenshotTrayController {
         stop()
     }
     func start() { sync() }
-    func cancelPendingCleanupForTermination() { cleanupLedger.cancelAll(); dragFacts.removeAll() }
+    func cancelPendingCleanupForTermination() { cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
     func stop() {
         dispatchPrecondition(condition:.onQueue(.main))
         generation=UUID(); cleanupLedger.cancelAll(); dragFacts.removeAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
@@ -231,20 +233,23 @@ final class ScreenshotTrayController {
         }
     }
     private func stage(_ item:ScreenshotTrayModel.GestureTarget) {
-        let token=UUID(), epoch=generation, itemToken=current?.token
+        cancelStage()
+        guard let gestureID=panel.stageGestureID(for:item.id) else { return }
+        let token=UUID(), epoch=generation, cancellation=ScreenshotTrayModel.StageCancellation()
         stageToken=token
+        stageCancellation=cancellation
         stageWorker.async { [weak self] in
-            let staged=Self.makeStage(item)
+            let staged=Self.makeStage(item,cancellation:cancellation)
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.generation==epoch, self.stageToken==token,
-                      self.current?.id==item.id, self.current?.token==itemToken, self.current?.isVisible==true,
+                guard let self, self.generation==epoch, self.stageToken==token, !cancellation.isCancelled,
+                      self.current?.id==item.id, self.current?.isVisible==true,
                       let staged else {
                     if let staged { Self.discardStage(staged.copy.url) }
                     Log.write("screenshot tray: drag staging failed or superseded")
                     return
                 }
                 self.dragFacts[item.id]=DragFacts(target:item,copy:staged.copy)
-                guard self.panel.startDragging(staged:staged.copy.url,id:item.id) else {
+                guard self.panel.startDragging(staged:staged.copy.url,id:item.id,gestureID:gestureID) else {
                     self.dragFacts.removeValue(forKey:item.id)
                     Self.discardStage(staged.copy.url)
                     Log.write("screenshot tray: drag staging superseded by gesture")
@@ -254,27 +259,29 @@ final class ScreenshotTrayController {
             }
         }
     }
+    private func cancelStage() { stageCancellation?.cancel(); stageCancellation=nil; stageToken=UUID() }
     private static func discardStage(_ url:URL) { try? FileManager.default.removeItem(at:url.deletingLastPathComponent()) }
-    private static func makeStage(_ item:ScreenshotTrayModel.GestureTarget)->(copy:ScreenshotCleanupModel.StagedCopy,deadline:Date)? {
-        guard let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity else { return nil }
+    private static func makeStage(_ item:ScreenshotTrayModel.GestureTarget,cancellation:ScreenshotTrayModel.StageCancellation)->(copy:ScreenshotCleanupModel.StagedCopy,deadline:Date)? {
+        guard !cancellation.isCancelled, let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity else { return nil }
         let before=ScreenshotCleanupModel.Snapshot(file)
         let bundle=Bundle.main.bundleIdentifier ?? "com.viddydictate.app", dragID=UUID(), dir=ScreenshotTrayModel.dragDirectory(home:FileManager.default.homeDirectoryForCurrentUser,bundleID:bundle,id:dragID), target=dir.appendingPathComponent(item.url.lastPathComponent), sidecar=dir.appendingPathComponent(".deadline")
         do {
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            guard file.copyChunks(to:target,sourceURL:item.url) else {
+            guard file.copyChunks(to:target,sourceURL:item.url,cancelled:{ cancellation.isCancelled }) else {
                 try? FileManager.default.removeItem(at:dir); return nil
             }
             try FileManager.default.setAttributes([.modificationDate:file.modified],ofItemAtPath:target.path)
             let after=ScreenshotTrayModel.OpenFile(url:item.url).map { ScreenshotCleanupModel.Snapshot($0) }
-            guard file.verifiedSnapshot(at:item.url) != nil,
-                  let after, after.identity==before.identity, after.size==before.size, after.modified==before.modified,
-                  let byteCount=Int(exactly:file.size),
+            // copyChunks already verified the bytes against the source. Later source
+            // observations only decide whether cleanup may remove the original.
+            guard !cancellation.isCancelled, let byteCount=Int(exactly:file.size),
                   let copy=ScreenshotCleanupModel.verifiedCopy(at:target,byteCount:byteCount,before:before,after:after) else {
                 try? FileManager.default.removeItem(at:dir); return nil
             }
             let deadline=ScreenshotTrayModel.sidecarDeadline(Date())
             let size=String(file.size), modified=String(file.modified.timeIntervalSince1970)
             try "\(deadline.timeIntervalSince1970)\n\(size)\n\(modified)".write(to:sidecar,atomically:true,encoding:.utf8)
+            guard !cancellation.isCancelled else { try? FileManager.default.removeItem(at:dir); return nil }
             return (copy,deadline)
         } catch { try? FileManager.default.removeItem(at:dir); return nil }
     }

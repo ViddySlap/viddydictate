@@ -200,7 +200,7 @@ final class ScreenshotWatcher {
                     let isMovie = ScreenshotWatcherModel.isRecording(id.name)
                     let monotonicElapsed = Double(DispatchTime.now().uptimeNanoseconds - candidate.unchangedSince) / 1_000_000_000
                     let readySize = isMovie ? ScreenshotWatcherModel.recordingStable(size:file.size,previousSize:candidate.size,unchangedFor:monotonicElapsed) : stable
-                    if ScreenshotWatcherModel.shouldDecode(stable: readySize, firstSeen: candidate.firstSeen, modified: modified, now: now), readySize {
+                    if ScreenshotWatcherModel.shouldDecode(stable: readySize, firstSeen: candidate.firstSeen, modified: modified, now: now, elapsed: candidate.elapsed(at:DispatchTime.now().uptimeNanoseconds)), readySize {
                         if isMovie {
                             switch ScreenshotRecordingThumbnail.load(url:url,file:file) {
                             case let .frame(frame,after):
@@ -210,8 +210,8 @@ final class ScreenshotWatcher {
                                 candidate.size=file.restat()?.size ?? 0
                                 candidate.stableReads=0; candidate.lastRead=Date()
                                 candidate.unchangedSince=DispatchTime.now().uptimeNanoseconds
-                                pending[id]=candidate
-                                continue
+                                // Fall through to the common failed-inspection expiry
+                                // decision before retaining this changed candidate.
                             case .unavailable: break
                             }
                         } else if let data = file.readData(), let source = CGImageSourceCreateWithData(data as CFData, nil) {
@@ -219,7 +219,7 @@ final class ScreenshotWatcher {
                         }
                     }
                 }
-                switch ScreenshotWatcherModel.inspection(ready: decoded != nil, firstSeen: candidate.firstSeen, modified: modified, now: Date()) {
+                switch ScreenshotWatcherModel.inspection(ready: decoded != nil, firstSeen: candidate.firstSeen, modified: modified, now: Date(), elapsed: candidate.elapsed(at:DispatchTime.now().uptimeNanoseconds)) {
                 case .deliver:
                     handled.insert(id); removePending(id)
                     if let identity, let decoded { emit(.image(url, identity, decoded, recording)) }
