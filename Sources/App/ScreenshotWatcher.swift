@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import AVFoundation
 import Darwin
 
 // Facade and callbacks are main-only. Engine state and all folder I/O live on worker.
@@ -9,6 +10,7 @@ final class ScreenshotWatcher {
     private var generation = UUID()
     let folder: URL // configured path; the engine resolves symlinks afresh on every tick
     var onImage: ((URL, Date, ScreenshotTrayModel.FileIdentity, CGImage) -> Void)?
+    var onRecording: ((URL, Date, ScreenshotTrayModel.FileIdentity, CGImage) -> Void)?
     var onListing: ((URL, Bool) -> Void)?
     var onFolderChange: ((URL) -> Void)?
     var onTick: (() -> Void)?
@@ -21,7 +23,9 @@ final class ScreenshotWatcher {
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation == token else { return }
                 switch event {
-                case let .image(url, identity, image): self.onImage?(url, identity.birth, identity, image)
+                case let .image(url, identity, image, recording):
+                    if recording { self.onRecording?(url, identity.birth, identity, image) }
+                    else { self.onImage?(url, identity.birth, identity, image) }
                 case let .listing(folder, ok): self.onListing?(folder, ok)
                 case let .folder(folder): self.onFolderChange?(folder)
                 case .tick: self.onTick?()
@@ -38,7 +42,7 @@ final class ScreenshotWatcher {
         engine = nil
     }
     private enum Event {
-        case image(URL, ScreenshotTrayModel.FileIdentity, CGImage)
+        case image(URL, ScreenshotTrayModel.FileIdentity, CGImage, Bool)
         case listing(URL, Bool)
         case folder(URL)
         case tick
@@ -124,7 +128,7 @@ final class ScreenshotWatcher {
             for (url, identity, size) in entries where ScreenshotWatcherModel.accepts(url.lastPathComponent) {
                 let id = ScreenshotWatcherModel.Identity(inode: identity.inode, name: url.lastPathComponent)
                 guard !handled.contains(id), pending[id] == nil else { continue }
-                pending[id] = .init(identity: id, birth: identity.birth, firstSeen: now, size: size, stableReads: 0, lastRead: now)
+                pending[id] = .init(identity: id, birth: identity.birth, firstSeen: now, size: size, stableReads: 0, lastRead: now, unchangedSince: DispatchTime.now().uptimeNanoseconds)
             }
         }
         func removePending(_ id: ScreenshotWatcherModel.Identity) {
@@ -160,27 +164,37 @@ final class ScreenshotWatcher {
                     attachCandidate(id, file: observed)
                 }
                 var decoded: CGImage?
+                var recording = false
                 var modified: Date?
                 var identity: ScreenshotTrayModel.FileIdentity?
                 if let file = ScreenshotTrayModel.OpenFile(url: url), file.identity.inode == id.inode, file.identity.birth == candidate.birth {
                     identity = file.identity; modified = file.modified
                     let stable = file.size > 0 && file.size == candidate.size && now.timeIntervalSince(candidate.lastRead) >= 0.5
                     if file.size != candidate.size {
-                        candidate.size = file.size; candidate.stableReads = 0; candidate.lastRead = now
+                        candidate.size = file.size; candidate.stableReads = 0; candidate.lastRead = now; candidate.unchangedSince = DispatchTime.now().uptimeNanoseconds
                     } else if stable { candidate.stableReads += 1 }
                     // A final decode may only use a write completed inside the original window.
                     // A final successful decode still cannot bypass the two-size-observation rule.
-                    if ScreenshotWatcherModel.shouldDecode(stable: stable, firstSeen: candidate.firstSeen, modified: modified, now: now),
-                       let data = file.readData(),
-                       let source = CGImageSourceCreateWithData(data as CFData, nil) {
-                        let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-                        if stable { decoded = image }
+                    let isMovie = ScreenshotWatcherModel.isRecording(id.name)
+                    let monotonicElapsed = Double(DispatchTime.now().uptimeNanoseconds - candidate.unchangedSince) / 1_000_000_000
+                    let readySize = isMovie ? ScreenshotWatcherModel.recordingStable(size:file.size,previousSize:candidate.size,unchangedFor:monotonicElapsed) : stable
+                    if ScreenshotWatcherModel.shouldDecode(stable: readySize, firstSeen: candidate.firstSeen, modified: modified, now: now), readySize {
+                        if isMovie {
+                            let asset = AVURLAsset(url:url)
+                            if asset.isReadable, CMTimeGetSeconds(asset.duration) > 0 {
+                                let generator = AVAssetImageGenerator(asset:asset)
+                                generator.appliesPreferredTrackTransform = true
+                                if let frame = try? generator.copyCGImage(at:.zero,actualTime:nil) { decoded = frame; recording = true }
+                            }
+                        } else if let data = file.readData(), let source = CGImageSourceCreateWithData(data as CFData, nil) {
+                            decoded = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+                        }
                     }
                 }
                 switch ScreenshotWatcherModel.inspection(ready: decoded != nil, firstSeen: candidate.firstSeen, modified: modified, now: Date()) {
                 case .deliver:
                     handled.insert(id); removePending(id)
-                    if let identity, let decoded { emit(.image(url, identity, decoded)) }
+                    if let identity, let decoded { emit(.image(url, identity, decoded, recording)) }
                 case .expire: handled.insert(id); removePending(id)
                 case .retry: pending[id] = candidate
                 }

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Darwin
 import ImageIO
+import AVFoundation
 
 // AppKit events, settings notifications and watcher callbacks all run on main.
 final class ScreenshotTrayController {
@@ -12,6 +13,7 @@ final class ScreenshotTrayController {
         let identity: ScreenshotTrayModel.FileIdentity
         var target: ScreenshotTrayModel.GestureTarget { .init(id:id,identity:identity,url:url) }
         var image: NSImage?
+        let isRecording: Bool
         let screen: NSScreen
         var token=UUID()
         var enlarged=false
@@ -84,13 +86,17 @@ final class ScreenshotTrayController {
             return
         }
         // A timed-out item keeps only its target. Reload bytes off main on demand.
-        let target=item.target, epoch=generation, token=UUID()
+        let target=item.target, isRecording=item.isRecording, epoch=generation, token=UUID()
         reloadToken=token
         imageLoader.async { [weak self] in
             var decoded: CGImage?
-            if let file=ScreenshotTrayModel.OpenFile(url:target.url), file.identity==target.identity,
-               let data=file.readData(), let source=CGImageSourceCreateWithData(data as CFData,nil) {
-                decoded=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary)
+            if let file=ScreenshotTrayModel.OpenFile(url:target.url), file.identity==target.identity {
+                if isRecording {
+                    let asset=AVURLAsset(url:target.url)
+                    if asset.isReadable, CMTimeGetSeconds(asset.duration)>0 { decoded=try? AVAssetImageGenerator(asset:asset).copyCGImage(at:.zero,actualTime:nil) }
+                } else if let data=file.readData(), let source=CGImageSourceCreateWithData(data as CFData,nil) {
+                    decoded=CGImageSourceCreateImageAtIndex(source,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary)
+                }
             }
             let image=decoded
             DispatchQueue.main.async { [weak self] in
@@ -107,7 +113,11 @@ final class ScreenshotTrayController {
         let token=generation, w=ScreenshotWatcher(folder:url)
         w.onImage={ [weak self] url,date,identity,image in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
-            self.arrived(url:url,date:date,identity:identity,image:image)
+            self.arrived(url:url,date:date,identity:identity,image:image,isRecording:false)
+        }
+        w.onRecording={ [weak self] url,date,identity,image in
+            guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
+            self.arrived(url:url,date:date,identity:identity,image:image,isRecording:true)
         }
         w.onFolderChange={ [weak self] folder in
             guard let self, self.generation == token else { return }
@@ -140,11 +150,11 @@ final class ScreenshotTrayController {
         }
         if !Settings.screenshotTrayHoverEnlarge { hoverToken=UUID(); if let item=current { shrink(id:item.id) } }
     }
-    private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage) {
+    private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage,isRecording:Bool) {
         guard Settings.screenshotTrayEnabled, url.deletingLastPathComponent().standardizedFileURL == activeFolder.standardizedFileURL,
               let screen=screenUnderPointer(),
               watermark.admit(birth:date,name:url.lastPathComponent) else { return }
-        let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),screen:screen)
+        let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),isRecording:isRecording,screen:screen)
         reloadToken=UUID(); cancelExpiry(); hoverToken=UUID(); current=item
         present(item); scheduleExpiry(id:item.id)
     }
@@ -159,7 +169,7 @@ final class ScreenshotTrayController {
     }
     private func present(_ item:LiveItem) {
         guard current?.id==item.id, let image=item.image, let rect=frame(item) else { return }
-        panel.show(image:image,target:item.target,frame:rect); current?.isVisible=true; onAvailabilityChange?(true)
+        panel.show(image:image,target:item.target,frame:rect,isRecording:item.isRecording); current?.isVisible=true; onAvailabilityChange?(true)
     }
     private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return NSScreen.screens.first(where:{$0.frame.contains(p)}) ?? NSScreen.main }
     private func scheduleExpiry(id:UUID) {
@@ -213,6 +223,7 @@ final class ScreenshotTrayController {
             guard valid(item) else { Log.write("screenshot tray: refused Trash for replaced item"); return }
             try FileManager.default.trashItem(at:item.url,resultingItemURL:nil); if current?.id == id { retireCurrent() } } catch { Log.write("screenshot tray: could not move item to Trash") }
         case "copyPath": SyntheticPasteboard.write(item.url.path)
+        case "copyFile": SyntheticPasteboard.writeURLs([item.url])
         case "copyImage": if let file=ScreenshotTrayModel.OpenFile(url:item.url), file.identity == item.identity, let data=file.readData(), let image=NSImage(data:data), let tiff=image.tiffRepresentation, let rep=NSBitmapImageRep(data:tiff), let png=rep.representation(using:.png,properties:[:]), valid(item) { SyntheticPasteboard.writePNG(png) }
         case "drag": if let staged=stage(item) { panel.startDragging(staged:staged,id:id) }
         default: break

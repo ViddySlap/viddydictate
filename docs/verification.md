@@ -210,3 +210,19 @@ follows the active capture folder.
 | Delayed Trash request and one-shot behavior | MAC-PENDING | After an eligible accepted copy, source remains for two seconds then moves through FileManager.trashItem; duplicate completion cannot issue another request. Force trashItem failure: source remains and exactly one log line is written. |
 | Non-use actions | MAC-PENDING | Show, timeout, dismiss, replacement, single/double click, Show in Finder, Copy image, and Copy file path never arm cleanup. |
 | Mac self-test target | MAC-PENDING | Build both app and self-test targets; Linux Foundation runner and parse checks do not establish AppKit protocol/type correctness. |
+
+### Screen recordings (slice 4) — MAC-PENDING
+
+On macOS, verify matching `.mov` and `.mp4` recordings remain pending until nonzero size is unchanged
+for 1.5 monotonic seconds, AVAsset is readable with positive duration, and a first frame is available.
+Check the play badge and all recording menu actions, including that Copy file publishes the original
+file URL through the marked pasteboard writer and does not arm cleanup. Confirm click, reveal, staged
+drag, hover enlargement, and cleanup retain slice 2 and 3 item-id/token behavior.
+
+| Slice 4 check | State | Required Mac evidence |
+| --- | --- | --- |
+| Recording candidate validation | MAC-PENDING | `.mov` and `.mp4` wait for 1.5 seconds of unchanged nonzero size, a readable positive-duration AVAsset, and an obtainable first frame; failed frames retry for at most 30 seconds, then drop untouched. |
+| Recording presentation and actions | MAC-PENDING | First frame has a play badge; click opens, double click reveals, hover enlarges, and the recording menu offers Copy file, Copy file path, Show in Finder, Move to Trash, and Dismiss. |
+| Original URL, drag, and cleanup | MAC-PENDING | Copy file carries the original URL and is SyntheticPasteboard-marked; drag carries the staged copy; either copy menu item never arms cleanup; accepted external drag follows slice 3 cleanup checks. |
+| Replacement and delayed jobs | MAC-PENDING | Replace recording A with B during candidate decode, delayed click, reload, context menu, drag, or cleanup wait; no operation is redirected to B and stale jobs cannot hide or trash it. |
+| Mac self-test target | MAC-PENDING | Build both app and self-test targets; Linux Foundation tests and parse checks do not establish AVFoundation/AppKit runtime behavior. |

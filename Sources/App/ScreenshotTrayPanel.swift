@@ -17,7 +17,7 @@ final class ScreenshotTrayPanel: NSPanel {
     required init?(coder:NSCoder) { fatalError() }
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,frame:NSRect) { canvas.show(image:image,target:target); setFrame(frame,display:true); orderFrontRegardless() }
+    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,frame:NSRect,isRecording:Bool = false) { canvas.show(image:image,target:target,isRecording:isRecording); setFrame(frame,display:true); orderFrontRegardless() }
     func resize(frame:NSRect,animated:Bool) {
         if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { NSAnimationContext.runAnimationGroup { $0.duration=0.12; animator().setFrame(frame,display:true) } }
         else { setFrame(frame,display:true) }
@@ -32,6 +32,7 @@ private final class TrayInteractiveView: NSView {
     var onHover: ((Bool)->Void)?
     var onDragEnded: ((UUID, NSPoint, NSDragOperation, Date) -> Void)?
     private let imageView=NSImageView()
+    private let playBadge=NSTextField(labelWithString:"▶")
     private let closeButton=TrayCloseButton(title:"×",target:nil,action:nil)
     private var target: ScreenshotTrayModel.GestureTarget?
     private var downTarget: ScreenshotTrayModel.GestureTarget?
@@ -49,6 +50,7 @@ private final class TrayInteractiveView: NSView {
     override init(frame:NSRect) {
         super.init(frame:frame)
         imageView.frame=bounds; imageView.autoresizingMask=[.width,.height]; imageView.imageScaling = .scaleProportionallyUpOrDown; addSubview(imageView)
+        playBadge.textColor = .white; playBadge.backgroundColor = NSColor.black.withAlphaComponent(0.65); playBadge.drawsBackground = true; playBadge.alignment = .center; playBadge.font = .boldSystemFont(ofSize:18); playBadge.isBezeled = false; playBadge.isHidden = true; playBadge.frame = NSRect(x:bounds.midX-16,y:bounds.midY-16,width:32,height:32); playBadge.autoresizingMask=[.minXMargin,.maxXMargin,.minYMargin,.maxYMargin]; addSubview(playBadge)
         closeButton.frame=NSRect(x:bounds.maxX-24,y:bounds.maxY-24,width:22,height:22); closeButton.autoresizingMask=[.minXMargin,.minYMargin]
         closeButton.bezelStyle = .smallSquare; closeButton.isHidden=true; closeButton.captureAction = { [weak self] in
             guard let self, let target=self.target else { return {} }
@@ -68,8 +70,8 @@ private final class TrayInteractiveView: NSView {
         addTrackingArea(NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.mouseMoved,.activeAlways,.inVisibleRect],owner:self,userInfo:nil))
     }
     func resetInteractions() { pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); dragEvent=nil; downTarget=nil; previousClickSerial=nil }
-    func clearDisplay() { target=nil; imageView.image=nil }
-    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget) { self.target=target; imageView.image=image; closeButton.isHidden=true }
+    func clearDisplay() { target=nil; imageView.image=nil; playBadge.isHidden=true }
+    func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,isRecording:Bool) { self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true }
     override func mouseEntered(with event:NSEvent) { closeButton.isHidden=false; onHover?(true) }
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
@@ -106,7 +108,8 @@ private final class TrayInteractiveView: NSView {
         clickSerial += 1; pendingClicks.removeAll(); clicks = .init(); downTarget=nil; dragEvent=nil
         guard let target else { return }
         let menu=NSMenu()
-        for (title,action) in [("Copy image","copyImage"),("Copy file path","copyPath"),("Show in Finder","reveal"),("Move to Trash","trash"),("Dismiss","dismiss")] {
+        let rows = ScreenshotWatcherModel.isRecording(target.url.lastPathComponent) ? [("Copy file","copyFile"),("Copy file path","copyPath"),("Show in Finder","reveal"),("Move to Trash","trash"),("Dismiss","dismiss")] : [("Copy image","copyImage"),("Copy file path","copyPath"),("Show in Finder","reveal"),("Move to Trash","trash"),("Dismiss","dismiss")]
+        for (title,action) in rows {
             let row=NSMenuItem(title:title,action:#selector(contextAction(_:)),keyEquivalent:""); row.target=self; row.representedObject=TrayMenuAction(action:action,target:target,generation:generation); menu.addItem(row)
         }
         menu.popUp(positioning:nil,at:event.locationInWindow,in:self)

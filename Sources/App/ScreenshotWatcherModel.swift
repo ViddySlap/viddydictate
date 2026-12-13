@@ -1,14 +1,18 @@
 import Foundation
 
 enum ScreenshotWatcherModel {
-    static let filenamePattern = #"^Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:png|jpg|jpeg|heic|tiff)\z"#
+    static let filenamePattern = #"^(?:Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:png|jpg|jpeg|heic|tiff)|Screen Recording \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:mov|mp4))\z"#
     struct Identity: Hashable, Comparable {
         let inode: UInt64
         let name: String
         static func < (a: Self, b: Self) -> Bool { a.inode == b.inode ? a.name < b.name : a.inode < b.inode }
     }
-    struct Candidate { let identity: Identity; let birth: Date; let firstSeen: Date; var size: UInt64; var stableReads: Int; var lastRead: Date }
+    struct Candidate { let identity: Identity; let birth: Date; let firstSeen: Date; var size: UInt64; var stableReads: Int; var lastRead: Date; var unchangedSince: UInt64 }
     static func accepts(_ name: String) -> Bool { name.range(of: filenamePattern, options: .regularExpression) != nil }
+    static func isRecording(_ name: String) -> Bool { name.hasPrefix("Screen Recording ") && accepts(name) }
+    static func recordingStable(size: UInt64, previousSize: UInt64, unchangedFor: TimeInterval) -> Bool {
+        size > 0 && size == previousSize && unchangedFor >= 1.5
+    }
     static func stable(size: UInt64, previousSize: UInt64, stableReads: Int) -> Bool { size > 0 && size == previousSize && stableReads >= 1 }
     static func markHandled(_ id: Identity, in handled: Set<Identity>) -> Set<Identity> { handled.union([id]) }
     enum Inspection { case deliver, expire, retry }
