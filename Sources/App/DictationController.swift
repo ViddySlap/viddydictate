@@ -80,6 +80,7 @@ final class DictationController {
     private var recentClipboardPanel: RecentClipboardPanel?
     private var dictionaryAddPanel: DictionaryAddPanel?
     var target: DictationTarget?
+    private var takeStartFrontPid: pid_t?
     var targetWasNotesWindow = false
     /// Internal, not private (vdtpwg2 repair, part D): `TailCheckSelfTest`'s `hook-wired`/`hook-after-paste`
     /// arms drive a REAL `finalize()` call through the deterministic, AX-free no-target delivery branch, which
@@ -818,6 +819,7 @@ final class DictationController {
     enum TeardownScope { case full, gestureContinues, stateOnly }
 
     func teardownTake(_ scope: TeardownScope) {
+        takeStartFrontPid = nil
         targetWasNotesWindow = false
         // Only a take whose gesture is also over may drop the snapshot; see TeardownScope.
         if case .full = scope { notesDelivery.noteTarget = nil }
@@ -1005,6 +1007,7 @@ final class DictationController {
     }
 
     func beginRecording() {
+        takeStartFrontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // VDASK-3: a take that never starts the paste marker (a sticky-note target) must not anchor its ask card
         // to an earlier take's target.
         pasteMarker.lastPlacement = nil
@@ -1767,20 +1770,30 @@ final class DictationController {
         // only in History. Detect "focus left the field" and drop the text durably on the clipboard
         // instead (the safety net the locked path below already has). Gate on element identity first
         // so a still-in-the-field paste is never misrouted, with a text-like fallback for when you
-        // moved to another usable field; only a non-text destination (or nothing focused) takes the
-        // clipboard branch.
+        // moved to another usable field. An empty lookup may try one paste only while the same
+        // app is frontmost, Secure Input is off, and no captured Bullseye target is in play.
         let fakePaste = askSeams.livePaste
         let current = fakePaste == nil ? TargetResolver.captureFocused() : nil
         let sameField: Bool
         if let c = current, let t = target { sameField = CFEqual(c.element, t.element) }
         else { sameField = false }
         let canPaste = sameField || (current?.isTextLike ?? false)
+        let blindPaste = fakePaste == nil && PasteFallbackModel.shouldBlindPaste(
+            focusFound: current != nil,
+            startFrontPid: takeStartFrontPid,
+            nowFrontPid: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            secureInputActive: SecureInput.currentHolderPid() != nil,
+            bullseyeTarget: takeLandAtStart && target != nil)
         if let fakePaste = fakePaste, fakePaste(delivered, settled) {
             landDelivery(foreignUndo: makePendingUndo(raw: raw, delivered: delivered, revertable: revertable, canRevertInPlace: true),
                          noteUndo: nil, toast: nil, keepHUD: keepHUD)
             return .foreign(target)
-        } else if fakePaste == nil && canPaste {
-            Log.write("deliver: paste-synth into focus (\(delivered.count) chars, mode=\(mode), sameField=\(sameField))")
+        } else if fakePaste == nil && (canPaste || blindPaste) {
+            if blindPaste {
+                Log.write("deliver: blind paste, focus lookup empty, same app still in front (\(delivered.count) chars, mode=\(mode))")
+            } else {
+                Log.write("deliver: paste-synth into focus (\(delivered.count) chars, mode=\(mode), sameField=\(sameField))")
+            }
             TargetResolver.pasteIntoFocus(delivered, onComplete: settled)
             // BT5: foreign-app landing - Option+Z uses the in-place foreign tier (noteUndo nil).
             landDelivery(foreignUndo: makePendingUndo(raw: raw, delivered: delivered, revertable: revertable, canRevertInPlace: true),

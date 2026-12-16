@@ -2,6 +2,22 @@ import Foundation
 import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
+// Exhaust the focus / Secure Input / Bullseye gates for equal, unequal and unknown PIDs.
+let pidPairs: [(Int32?, Int32?)] = [(42, 42), (42, 43), (nil, 42), (42, nil), (nil, nil)]
+for (start, now) in pidPairs {
+    for focusFound in [false, true] {
+        for secure in [false, true] {
+            for bullseye in [false, true] {
+                let expected = !focusFound && !secure && !bullseye && start != nil && start == now
+                check(PasteFallbackModel.shouldBlindPaste(
+                    focusFound: focusFound, startFrontPid: start, nowFrontPid: now,
+                    secureInputActive: secure, bullseyeTarget: bullseye) == expected,
+                    "blind paste gates start=\(String(describing: start)) now=\(String(describing: now)) focus=\(focusFound) secure=\(secure) bullseye=\(bullseye)")
+            }
+        }
+    }
+}
+print("PASS paste fallback model: 40 combinations")
 let testHome=URL(fileURLWithPath:"/tmp/vdtray-home",isDirectory:true)
 check(ScreenshotFolder.resolve(home:testHome,defaults:nil).path == "/tmp/vdtray-home/Desktop", "desktop fallback")
 let suite="vdtray-model-\(UUID().uuidString)", defaults=UserDefaults(suiteName:suite)!
