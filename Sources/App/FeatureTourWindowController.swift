@@ -420,7 +420,10 @@ final class FeatureTourPageView: NSView {
 
         let contentW = W - 2 * L
         let map = facts.hotkeys
-        var y: CGFloat = 20
+        // Dictation carries eight chord rows plus the live practice box. Keep all
+        // features visible at 760 pt, including the compact keyboard variant.
+        let compact = page.id == "dictation"
+        var y: CGFloat = compact ? 12 : 20
 
         let step = Self.kernedLabel(FeatureTour.stepText(index, of: count), x: L, y: y, width: contentW,
                                     size: 11, kern: 1.5, color: Style.hint)
@@ -433,17 +436,17 @@ final class FeatureTourPageView: NSView {
                                      color: Style.heading)
         title.identifier = NSUserInterfaceItemIdentifier(ID.title)
         addSubview(title)
-        y = title.frame.maxY + 12
+        y = title.frame.maxY + (compact ? 8 : 12)
 
         for (line, text) in page.renderedBody(map: map).enumerated() {
             let field = Self.wrapped(text, x: L, y: y, width: contentW, size: 13, color: Style.body)
             field.identifier = NSUserInterfaceItemIdentifier(ID.body(line))
             addSubview(field)
-            y = field.frame.maxY + 8
+            y = field.frame.maxY + (compact ? 4 : 8)
         }
 
         if let note = page.renderedNonObvious(map: map) {
-            y = addNonObvious(note, at: y + 6, width: contentW)
+            y = addNonObvious(note, at: y + (compact ? 2 : 6), width: contentW)
         }
         if !page.commands.isEmpty {
             y = showsKeyboard ? addKeys(at: y + 10, width: contentW, unit: unit)

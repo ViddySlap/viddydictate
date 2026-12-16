@@ -51,6 +51,8 @@ enum CaptureInventorySelfTest {
         Row(number: 17, file: "ComponentPickerView.swift", scope: "FirstRunSetupWindowController.build",
             coverage: .notHUD),
         Row(number: 18, file: "PromptEditorSheet.swift", scope: "PromptEditorSheet.build", coverage: .notHUD),
+        Row(number: 19, file: "RecentClipboardPanel.swift", scope: "RecentClipboardPanel.init", coverage: .own),
+        Row(number: 20, file: "ScreenshotTrayPanel.swift", scope: "ScreenshotTrayPanel.init", coverage: .own),
     ]
 
     private static let floatingHelper = (file: "Phosphor.swift", scope: "Phosphor.configureFloatingPanel")
@@ -216,8 +218,8 @@ enum CaptureInventorySelfTest {
             + table.filter { $0.coverage == .own }.map { ($0.file, $0.scope) })
             .map { "\($0.0) \($0.1)" }.sorted()
         let actual = registrations.map { "\($0.file) \($0.place.scope)" }.sorted()
-        reporter.record("capture inventory: exactly seven registrations, each where the table puts it",
-                        expected.count == 7 && actual == expected,
+        reporter.record("capture inventory: exactly nine registrations, each where the table puts it",
+                        expected.count == 9 && actual == expected,
                         "found=\(registrations.count) \(actual == expected ? "" : "\(actual)")")
 
         reporter.record("capture inventory: only CaptureExclusion.swift assigns sharingType",

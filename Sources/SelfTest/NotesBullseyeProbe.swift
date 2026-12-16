@@ -915,9 +915,9 @@ extension NotesProbe {
               && !notesBody.contains("Bullseye")
               && !notesBody.contains("Settings."))
 
-        // VDLAND2 row 9: the reveal chord is gone from every place D7 named, and the enum shrank to 14.
+        // VDLAND2 row 9: the reveal chord is gone from every place D7 named, while the later Recent clipboard command brings the enum to 15.
         check("land2-reveal-chord-removed",
-              HotkeyCommand.allCases.count == 14
+              HotkeyCommand.allCases.count == 15
               && HotkeyCommand(rawValue: "bullseyeReveal") == nil
               && !hotkeyMapSource.contains("bullseyeReveal")
               && !hotkeysSettingsSource.contains("bullseyeReveal")

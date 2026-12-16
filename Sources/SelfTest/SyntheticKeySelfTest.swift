@@ -80,7 +80,9 @@ enum SyntheticKeySelfTest {
         let retUnmarked = monitorUnmarked.selfTestHandle(type: .keyDown, event: unmarkedC)
         drain()
         reporter.record("synthetic keys: an unmarked C keyDown while the wakeup is held fires the bound custom chord exactly once and is swallowed",
-            retUnmarked == nil && countUnmarked == 1)
+            retUnmarked == nil && countUnmarked == 1
+                && monitorUnmarked.map.key(for: .recentClipboard) == nil
+                && monitorUnmarked.map.unbound.contains(HotkeyCommand.recentClipboard.rawValue))
 
         // Row 6: 50 own Cmd+C keyDowns in a row fire the custom chord zero times.
         var countBurst = 0
@@ -175,7 +177,7 @@ enum SyntheticKeySelfTest {
             encoding: .utf8)) ?? ""
         reporter.record("land-shift-h-no-fallback-to-recent: with History off Shift, right-Option+Shift+H does not fall back to the plain-H Recent chord",
             fallbackFired == nil && shiftHFallbackRet != nil
-                && monitorSource.contains("if shiftHeld && c == .recentDictations { return nil }")
+                && monitorSource.contains("if shiftHeld && (c == .recentDictations || c == .recentClipboard) { return nil }")
                 && !monitorSource.contains("c == .history"))
 
         // Row 13 (option-esc, was row 10): a plain Esc (keyCode 53, no modifiers) with a take active does NOT cancel and passes through.
@@ -1034,6 +1036,9 @@ enum SyntheticKeySelfTest {
         for (id, keyCode) in chords {
             monitor.selfTestInstallCustomChord(id: id, keyCode: keyCode)
         }
+        // Use the same ownership-aware upgrade as DictationController.reloadHotkeys.
+        // The new default C command must yield to an existing custom mode.
+        monitor.map.upgradeRecentClipboard(customKeys: monitor.customChords.map { $0.spec })
         return monitor
     }
 

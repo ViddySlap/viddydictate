@@ -4,6 +4,31 @@
 | --- | --- | --- |
 | Empty focus lookup paste fallback | MAC-PENDING | First take after reopening and next morning in a chat app, Bullseye off, empty AX focus lookup at start and delivery: same frontmost app pastes exactly once with normal undo. On the Ask Back card, hold right Option then press Esc to resume the original take: its original start PID survives the new recording and full teardown, so empty AX focus with the original chat app still frontmost and Secure Input off pastes once. Switching apps mid-take still parks; Secure Input active still parks; an existing non-text focus still parks; Bullseye captured-target and no-target delivery stay unchanged. |
 
+
+Repair job `vdmacfix-r1` (checkout base `3f4dfe6`, 2026-12-16): the supplied
+`vdkit/mac1/worker-result.txt` and `full-*.txt` establish that the Mac compiled the
+app and passed cleanup-offline, text-transform-and-askback, history, selftest, and
+onscreen (14/14 pages). They do not establish a passing overall gate.
+
+| Repair | Evidence and remaining Mac check |
+| --- | --- |
+| F1 tray folder symlink fixture | Stale expectation: `realPath` correctly resolves ancestor symlinks too; canonicalize both fixture targets, including the retarget assertion. Linux tray check passes. MAC-PENDING rerun on `/private/tmp`. |
+| F2 notes reveal removal | Stale command count: Recent clipboard deliberately adds command 15. Keep all reveal-absence assertions. MAC-PENDING notes probe rerun. |
+| F3 custom C and Shift-H | Stale fixture/source expectation: the custom-chord fixture now performs the product's ownership-aware Recent clipboard upgrade, and also requires Recent clipboard to be unbound. Shift-H still must pass through without firing; the source guard now includes both Recent commands. Linux clippop passes all 25 checks, including fresh/saved custom-C upgrade ownership. MAC-PENDING synthetic-key rerun. |
+| F4 capture inventory | Stale inventory: both new panel initializers already register `self` with CaptureExclusion before display. Add both as own-registration rows and require exactly nine registration sites. MAC-PENDING settings-defaults rerun (including same-block registration checks). |
+| F5 Dictation tour height | Product layout bug: tighten only Dictation's top/title/body/note gaps, saving 32 pt across its four body paragraphs without changing fonts, features, or eight chord rows. From the Mac's 767/788 pt measurements this yields 735/756 pt natural heights; the existing minimum-height footer fills to 760. MAC-PENDING light/dark render with/without keyboard and ready/grant-first variants. |
+
+Local repair checks: `mkdir -p /tmp/vdtl; HOME=/tmp/vdtl TMPDIR=/tmp/vdtl bash
+scripts/linux-check-tray.sh` rc=0; `bash scripts/linux-check-clippop.sh` rc=0.
+Swift 6.4.2 `swiftc -parse` rc=0 individually for FeatureTourWindowController,
+CaptureExclusionSelfTest, CaptureInventorySelfTest, NotesBullseyeProbe,
+SyntheticKeySelfTest, and scripts/linux-check-tray-main.swift. `git diff --check`
+passes. These Linux checks do not substitute for Mac runtime verification.
+The two pre-existing VDTOUR LEAK1 practice-box failures are untouched. The supplied
+render log additionally reports a dark Back-button glow negative-control failure;
+that separate row remains unresolved and is not claimed fixed here. The removed
+clipboard-models fixture is a kit issue, excluded from this repair.
+
 Run the rail from the repository root:
 
 ```sh

@@ -262,10 +262,10 @@ let dirA=scratch.appendingPathComponent("a"), dirB=scratch.appendingPathComponen
 try! FileManager.default.createDirectory(at:dirA,withIntermediateDirectories:true)
 try! FileManager.default.createDirectory(at:dirB,withIntermediateDirectories:true)
 try! FileManager.default.createSymbolicLink(at:link,withDestinationURL:dirA)
-check(ScreenshotFolder.realPath(link) == dirA,"R2 M6 resolves capture folder symlink")
+check(ScreenshotFolder.realPath(link) == dirA.resolvingSymlinksInPath().standardizedFileURL,"R2 M6 resolves capture folder symlink")
 try! FileManager.default.removeItem(at:link)
 try! FileManager.default.createSymbolicLink(at:link,withDestinationURL:dirB)
-check(ScreenshotFolder.realPath(link) == dirB,"R2 M6 retarget resolves while old target survives")
+check(ScreenshotFolder.realPath(link) == dirB.resolvingSymlinksInPath().standardizedFileURL,"R2 M6 retarget resolves while old target survives")
 // Same metadata helper as the live listing: unreadability must not erase baseline identity.
 let unreadable=dirA.appendingPathComponent("Screenshot 2026-12-11 at 4.35.12 PM.png")
 try! Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==")!.write(to:unreadable)

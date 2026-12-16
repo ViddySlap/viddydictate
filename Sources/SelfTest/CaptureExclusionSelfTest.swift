@@ -480,11 +480,12 @@ enum CaptureExclusionSelfTest {
         let sources = root.appendingPathComponent("Sources")
         let product = (FileManager.default.enumerator(atPath: sources.path)?.compactMap { $0 as? String } ?? [])
             .filter { $0.hasSuffix(".swift") && !$0.hasPrefix("SelfTest/") }.sorted()
-        // One call in the shared panel helper and one in each of the six inline setups. Where each call
+        // One call in the shared panel helper and one in each of the eight inline setups. Where each call
         // sits, and which variable it names, is `CaptureInventorySelfTest`'s job.
         let registering = ["App/DictionaryAddPanel.swift", "App/HUDPanel.swift", "App/InfoPill.swift",
                            "App/ModeBadge.swift", "App/PasteTargetMarker.swift", "App/Phosphor.swift",
-                           "App/RecentDictationsPanel.swift"]
+                           "App/RecentClipboardPanel.swift", "App/RecentDictationsPanel.swift",
+                           "App/ScreenshotTrayPanel.swift"]
         var registrations: [String] = []
         var reassigning: [String] = []
         var expirySeam: [String] = []
@@ -509,7 +510,7 @@ enum CaptureExclusionSelfTest {
                 }
             }
         }
-        reporter.record("hide capture: product registers exactly the seven setups and never reassigns deckReader",
+        reporter.record("hide capture: product registers exactly the nine setups and never reassigns deckReader",
                         product.contains("App/CaptureExclusion.swift") && product.contains("App/AppDelegate.swift")
                             && unread == 0 && registrations == registering && reassigning.isEmpty,
                         "files=\(product.count) registrations=\(registrations) reassigning=\(reassigning)")
