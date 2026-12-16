@@ -290,3 +290,13 @@ should hit the last dot; the second must have distance below 0.05 from the panel
 while Next's quarter-height sample must retain distance at least 0.05. Rerun the
 positive glow rows and the negative control. The supplied Mac run's two known
 `practice box ALIVE` (VDTOUR LEAK1) failures remain outside this repair.
+
+### Screenshot tray custom folder (slice 8)
+
+| Check | State |
+|---|---|
+| Choose… opens a directories-only panel at the current folder; creating and selecting a directory saves it. Cancel leaves the setting unchanged. | MAC-PENDING |
+| Appearance > Screenshot tray shows Folder: with the home abbreviated to ~ and Automatic: follows macOS or Custom; controls follow tray enabled state and fit inside the card. | MAC-PENDING |
+| Change folders with an item visible and a pending drag/cleanup: old item retires, old jobs cannot act on the new folder, existing contents form a fresh baseline; a new screenshot saved there shows the tray. Open screenshots folder and Show latest use the new folder. | MAC-PENDING |
+| Use automatic clears the override and restores the macOS capture location (Desktop if unset). | MAC-PENDING |
+| Remove the selected directory or replace it with a file: Can't read the screenshots folder appears and the tray stays idle without watching Desktop. | MAC-PENDING |

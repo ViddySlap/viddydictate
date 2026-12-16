@@ -105,6 +105,7 @@ enum Settings {
         static let hideHUDFromCapture = "hideHUDFromCapture"  // Bool, default false
         static let screenshotTrayEnabled = "screenshotTrayEnabled"
         static let screenshotTrayDurationSeconds = "screenshotTrayDurationSeconds"
+        static let screenshotTrayFolderPath = "screenshotTrayFolderPath"
         static let screenshotTrayCorner = "screenshotTrayCorner"
         static let screenshotTrayHoverEnlarge = "screenshotTrayHoverEnlarge"
         static let screenshotTrayCleanup = "screenshotTrayCleanup"
@@ -205,6 +206,7 @@ enum Settings {
         static let hideHUDFromCapture = false   // opt-in: nothing changes until switched on
         static let screenshotTrayEnabled = false
         static let screenshotTrayDurationSeconds = 60
+        static let screenshotTrayFolderPath = ""
         static let screenshotTrayCorner = "lowerRight"
         static let screenshotTrayHoverEnlarge = true
         static let screenshotTrayCleanup = false
@@ -286,6 +288,7 @@ enum Settings {
             K.hideHUDFromCapture: Defaults.hideHUDFromCapture,
             K.screenshotTrayEnabled: Defaults.screenshotTrayEnabled,
             K.screenshotTrayDurationSeconds: Defaults.screenshotTrayDurationSeconds,
+            K.screenshotTrayFolderPath: Defaults.screenshotTrayFolderPath,
             K.screenshotTrayCorner: Defaults.screenshotTrayCorner,
             K.screenshotTrayHoverEnlarge: Defaults.screenshotTrayHoverEnlarge,
             K.screenshotTrayCleanup: Defaults.screenshotTrayCleanup,
@@ -596,6 +599,7 @@ enum Settings {
         get { ScreenshotTrayModel.duration(d.integer(forKey: K.screenshotTrayDurationSeconds)) }
         set { d.set(ScreenshotTrayModel.duration(newValue), forKey: K.screenshotTrayDurationSeconds); notify() }
     }
+    static var screenshotTrayFolderPath: String { get { d.string(forKey: K.screenshotTrayFolderPath) ?? Defaults.screenshotTrayFolderPath } set { d.set(newValue, forKey: K.screenshotTrayFolderPath); notify() } }
     static var screenshotTrayCorner: String { get { ScreenshotTrayModel.corner(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.corner(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
     static var screenshotTrayHoverEnlarge: Bool { get { d.bool(forKey: K.screenshotTrayHoverEnlarge) } set { d.set(newValue, forKey: K.screenshotTrayHoverEnlarge); notify() } }
     static var screenshotTrayCleanup: Bool { get { d.bool(forKey: K.screenshotTrayCleanup) } set { d.set(newValue, forKey: K.screenshotTrayCleanup); notify() } }
@@ -777,6 +781,7 @@ enum Settings {
     }
 
     static func resetToDefaults() {
+        d.set(Defaults.screenshotTrayFolderPath, forKey: K.screenshotTrayFolderPath)
         d.set(Defaults.sensitivity, forKey: K.sensitivity)
         d.set(Defaults.gain, forKey: K.gain)
         d.set(Defaults.reactivity, forKey: K.reactivity)

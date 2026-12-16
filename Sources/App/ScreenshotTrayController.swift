@@ -30,8 +30,8 @@ final class ScreenshotTrayController {
     private var current: LiveItem?
     private var watermark=ScreenshotTrayModel.Watermark()
     private var observer: NSObjectProtocol?
-    private var activeFolder = ScreenshotFolder.resolve()
-    private var configuredFolder = ScreenshotFolder.resolve()
+    private var activeFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+    private var configuredFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
     private var hoverToken=UUID()
     private var lastDuration = Settings.screenshotTrayDurationSeconds
     private var lastCorner = Settings.screenshotTrayCorner
@@ -77,8 +77,8 @@ final class ScreenshotTrayController {
     }
     func sync() {
         dispatchPrecondition(condition:.onQueue(.main))
-        guard Settings.screenshotTrayEnabled else { stop(); activeFolder=ScreenshotFolder.resolve(); return }
-        let resolved=ScreenshotFolder.resolve()
+        guard Settings.screenshotTrayEnabled else { stop(); activeFolder=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath); return }
+        let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
         if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
     }
     func showLatest() {
@@ -113,6 +113,7 @@ final class ScreenshotTrayController {
     func openFolder() { NSWorkspace.shared.open(activeFolder) }
     private func installWatcher(at url:URL) {
         stop(); configuredFolder=url; activeFolder=url
+        ScreenshotFolder.lastListingReadable=nil
         let token=generation, w=ScreenshotWatcher(folder:url)
         w.onImage={ [weak self] url,date,identity,image in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }

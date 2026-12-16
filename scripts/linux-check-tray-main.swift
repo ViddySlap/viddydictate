@@ -23,6 +23,27 @@ check(ScreenshotFolder.resolve(home:testHome,defaults:nil).path == "/tmp/vdtray-
 let suite="vdtray-model-\(UUID().uuidString)", defaults=UserDefaults(suiteName:suite)!
 defaults.set("~/Pictures/Captures",forKey:"location")
 check(ScreenshotFolder.resolve(home:testHome,defaults:defaults).path == "/tmp/vdtray-home/Pictures/Captures", "tilde expansion")
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:"").path == "/tmp/vdtray-home/Pictures/Captures", "empty override follows macOS")
+check(ScreenshotFolder.customFolder("relative/folder",home:testHome) == nil, "relative custom path rejected")
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:"relative/folder").path == "/tmp/vdtray-home/Pictures/Captures", "invalid relative override follows automatic")
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:"~/Shots/").path == "/tmp/vdtray-home/Shots", "custom tilde and trailing slash")
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:"~").path == testHome.path, "custom home")
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:"/absolute/Shots/").path == "/absolute/Shots", "custom absolute and trailing slash")
+let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("tray-folders-" + UUID().uuidString)
+try! FileManager.default.createDirectory(at: fixture, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: fixture) }
+let missing = fixture.appendingPathComponent("missing")
+let folderFixtureFile = fixture.appendingPathComponent("file")
+try! Data([1]).write(to: folderFixtureFile)
+for target in [missing, folderFixtureFile] {
+    let resolved = ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:target.path)
+    check(resolved.path == target.path, "unavailable override never redirects to Desktop")
+    check(ScreenshotTrayModel.fileIdentity(at:resolved,regularOnly:false) == nil, "unavailable override rejected as a directory before listing")
+}
+check(ScreenshotFolder.resolve(home:testHome,defaults:defaults,custom:fixture.path).path == fixture.path, "existing custom directory")
+check((try? FileManager.default.contentsOfDirectory(at:fixture,includingPropertiesForKeys:nil)) != nil, "custom directory readable")
+check(ScreenshotFolder.resolve(home:testHome,defaults:nil,custom:"").path == "/tmp/vdtray-home/Desktop", "automatic Desktop unchanged")
+print("PASS custom screenshot folder resolution and unavailable listings")
 defaults.removePersistentDomain(forName:suite)
 check(ScreenshotWatcherModel.accepts("Screenshot 2026-12-11 at 4.35.12 PM.png"), "accepted screenshot")
 check(ScreenshotWatcherModel.accepts("Screenshot 2026-12-11 at 4.35.12 PM (2).png"), "accepted numbered")

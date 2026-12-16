@@ -132,7 +132,8 @@ final class ScreenshotWatcher {
         func reconcileListing() {
             guard let folder else { return }
             lastListing = Date()
-            guard let rows = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
+            guard directoryIdentity != nil,
+                  let rows = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
                 hasBaseline = false; clearPending(); emit(.listing(folder, false)); return
             }
             // Record even unreadable entries in the baseline. Decoding opens separately.

@@ -29,6 +29,11 @@ enum SettingsDefaultsSelfTest {
             "recent dictation audio retention defaults on for future debugging",
             Settings.retainDictationAudio
         )
+        reporter.record("screenshot tray folder defaults to automatic", Settings.screenshotTrayFolderPath == "")
+        let originalTrayFolder = Settings.screenshotTrayFolderPath
+        Settings.screenshotTrayFolderPath = "/synthetic/screenshots"
+        reporter.record("screenshot tray custom folder persists", Settings.screenshotTrayFolderPath == "/synthetic/screenshots")
+        Settings.screenshotTrayFolderPath = originalTrayFolder
         checkLocalModelSettings(reporter)
         checkBundleIdentifierMigration(reporter)
         checkLiveViewCleanup(reporter)

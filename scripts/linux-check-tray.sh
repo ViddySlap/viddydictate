@@ -12,3 +12,6 @@ mkdir -p "$HOME" "$TMPDIR"
 "$SWIFTC" -parse "$ROOT/Sources/App/ScreenshotFolder.swift" "$ROOT/Sources/App/ScreenshotWatcher.swift" "$ROOT/Sources/App/ScreenshotTrayPanel.swift" "$ROOT/Sources/App/ScreenshotTrayController.swift"
 "$SWIFTC" -parse "$ROOT/Sources/App/Settings.swift" "$ROOT/Sources/App/SettingsWindow.swift" "$ROOT/Sources/App/AppDelegate.swift"
 printf '%s\n' 'PASS Swift parse: AppKit files and integrations'
+
+"$SWIFTC" -parse "$ROOT/Sources/SelfTest/SettingsDefaultsSelfTest.swift"
+printf '%s\n' 'PASS folder settings self-test parse'

@@ -733,7 +733,7 @@ private final class AppearanceSettingsView: NSView {
 
         let trayY = captureCard.frame.maxY + 16
         addSubview(sectionHeader("SCREENSHOT TRAY", y: trayY))
-        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 190), identifier: "card.screenshot-tray")
+        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 260), identifier: "card.screenshot-tray")
         addSubview(trayCard)
         let enabled = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22)); enabled.state = Settings.screenshotTrayEnabled ? .on : .off
         enabled.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-enabled"); enabled.target = self; enabled.action = #selector(toggleScreenshotTray(_:)); trayCard.addSubview(enabled)
@@ -754,6 +754,17 @@ private final class AppearanceSettingsView: NSView {
         cleanup.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-cleanup"); cleanup.target = self; cleanup.action = #selector(toggleScreenshotCleanup(_:)); trayCard.addSubview(cleanup)
         trayCard.addSubview(plainLabel("Clean up screenshots I use", x: 66, y: 112, w: 250, bold: false))
         trayCard.addSubview(hint("Enter 5–3600 seconds (0 = until dismissed). Drag copies stay available for 24 hours.", y: 137, width: trayCard.bounds.width - 28, x: 14))
+        let folderRow = NSTextField(labelWithString: "")
+        folderRow.frame = NSRect(x: 14, y: 170, width: trayCard.bounds.width - 28, height: 18)
+        folderRow.font = .systemFont(ofSize: 11)
+        folderRow.lineBreakMode = .byTruncatingMiddle
+        trayCard.addSubview(folderRow)
+        let chooseFolder = NSButton(title: "Choose…", target: self, action: #selector(chooseScreenshotFolder))
+        chooseFolder.frame = NSRect(x: 14, y: 192, width: 100, height: 26)
+        trayCard.addSubview(chooseFolder)
+        let automaticFolder = NSButton(title: "Use automatic", target: self, action: #selector(automaticScreenshotFolder))
+        automaticFolder.frame = NSRect(x: 124, y: 192, width: 130, height: 26)
+        trayCard.addSubview(automaticFolder)
         let initialFolderStatus: String
         if !Settings.screenshotTrayEnabled { initialFolderStatus = "" }
         else if ScreenshotFolder.lastListingReadable == false { initialFolderStatus = "Can't read the screenshots folder" }
@@ -762,11 +773,26 @@ private final class AppearanceSettingsView: NSView {
         let folderStatus = ScreenshotFolderStatusLabel(labelWithString: initialFolderStatus)
         folderStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-folder-status")
         folderStatus.font = .systemFont(ofSize: 10.5); folderStatus.textColor = .secondaryLabelColor
-        folderStatus.frame = NSRect(x: 14, y: 164, width: trayCard.bounds.width - 28, height: 16)
+        folderStatus.frame = NSRect(x: 14, y: 230, width: trayCard.bounds.width - 28, height: 16)
         trayCard.addSubview(folderStatus)
-        folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
-            folderStatus?.stringValue = (note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable"
+        let refreshFolderControls = { [weak folderRow, weak chooseFolder, weak automaticFolder, weak folderStatus] in
+            let custom = Settings.screenshotTrayFolderPath
+            let folder = ScreenshotFolder.resolve(custom: custom)
+            let path = (folder.path as NSString).abbreviatingWithTildeInPath
+            let mode = ScreenshotFolder.customFolder(custom) == nil ? "Automatic: follows macOS" : "Custom"
+            folderRow?.stringValue = "Folder: \(path) (\(mode))"
+            folderRow?.toolTip = folder.path
+            chooseFolder?.isEnabled = Settings.screenshotTrayEnabled
+            automaticFolder?.isEnabled = Settings.screenshotTrayEnabled && !custom.isEmpty
+            if !Settings.screenshotTrayEnabled { folderStatus?.stringValue = "" }
+            else if ScreenshotFolder.lastListingReadable == nil { folderStatus?.stringValue = "Checking screenshots folder…" }
         }
+        folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
+            refreshFolderControls()
+            folderStatus?.stringValue = !Settings.screenshotTrayEnabled ? "" : ((note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable")
+        }
+        refreshFolderControls()
+        folderStatus.settingsObserver = NotificationCenter.default.addObserver(forName: Settings.didChange, object: nil, queue: .main) { _ in refreshFolderControls() }
         frame = NSRect(x: 0, y: 0, width: width, height: trayCard.frame.maxY + 16)
     }
 
@@ -825,6 +851,17 @@ private final class AppearanceSettingsView: NSView {
         themePreview?.needsDisplay = true
     }
 
+    @objc private func chooseScreenshotFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Settings.screenshotTrayFolderPath = url.path
+    }
+    @objc private func automaticScreenshotFolder() { Settings.screenshotTrayFolderPath = "" }
     @objc private func toggleScreenshotTray(_ sender: NSSwitch) { Settings.screenshotTrayEnabled = sender.state == .on }
     @objc private func screenshotDurationChanged(_ sender: NSComboBox) {
         if let n = Int(sender.stringValue) { Settings.screenshotTrayDurationSeconds = ScreenshotTrayModel.duration(n) }
@@ -1112,5 +1149,9 @@ private final class HUDSizePreviewView: NSView {
 
 private final class ScreenshotFolderStatusLabel: NSTextField {
     var statusObserver: NSObjectProtocol?
-    deinit { if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) } }
+    var settingsObserver: NSObjectProtocol?
+    deinit {
+        if let statusObserver { NotificationCenter.default.removeObserver(statusObserver) }
+        if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
+    }
 }
