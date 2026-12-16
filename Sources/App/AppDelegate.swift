@@ -3,6 +3,7 @@ import Cocoa
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private lazy var screenshotTray = ScreenshotTrayController()
+    var watchedScreenshotFolder: URL? { screenshotTray.watchedFolder }
     private let showLatestScreenshotItem = NSMenuItem(title: "Show latest screenshot", action: #selector(showLatestScreenshot), keyEquivalent: "")
     private let openScreenshotsFolderItem = NSMenuItem(title: "Open screenshots folder", action: #selector(openScreenshotsFolder), keyEquivalent: "")
     private var screenshotMenuSettingsObserver: NSObjectProtocol?

@@ -30,7 +30,13 @@ final class ScreenshotTrayController {
     private var current: LiveItem?
     private var watermark=ScreenshotTrayModel.Watermark()
     private var observer: NSObjectProtocol?
-    private var activeFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+    private var activeFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) {
+        didSet {
+            guard oldValue != activeFolder else { return }
+            NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil)
+        }
+    }
+    var watchedFolder: URL? { activeFolder }
     private var configuredFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
     private var hoverToken=UUID()
     private var lastDuration = Settings.screenshotTrayDurationSeconds
@@ -79,8 +85,8 @@ final class ScreenshotTrayController {
         dispatchPrecondition(condition:.onQueue(.main))
         guard Settings.screenshotTrayEnabled else { stop(); activeFolder=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath); return }
         guard let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) else {
-            stop(); activeFolder=nil; configuredFolder=nil
             ScreenshotFolder.lastListingReadable=false
+            stop(); activeFolder=nil; configuredFolder=nil
             onFolderStatus?(false)
             return
         }
@@ -116,10 +122,16 @@ final class ScreenshotTrayController {
         }
     }
     // Follow the adopted watch folder until sync installs the next one.
-    func openFolder() { if let folder = activeFolder { NSWorkspace.shared.open(folder) } }
+    func openFolder() {
+        var isDirectory: ObjCBool = false
+        guard let folder = activeFolder,
+              FileManager.default.fileExists(atPath:folder.path,isDirectory:&isDirectory), isDirectory.boolValue else { return }
+        NSWorkspace.shared.open(folder)
+    }
     private func installWatcher(at url:URL) {
-        stop(); configuredFolder=url; activeFolder=url
+        stop(); configuredFolder=url
         ScreenshotFolder.lastListingReadable=nil
+        activeFolder=url
         let token=generation, w=ScreenshotWatcher(folder:url)
         w.onImage={ [weak self] url,date,identity,image in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
@@ -131,6 +143,7 @@ final class ScreenshotTrayController {
         }
         w.onFolderChange={ [weak self] folder in
             guard let self, self.generation == token else { return }
+            ScreenshotFolder.lastListingReadable=nil
             self.activeFolder=folder
             self.panel.resetInteractions(); self.retireCurrent()
             self.watermark.resetForFolderChange()

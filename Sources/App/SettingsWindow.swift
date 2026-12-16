@@ -774,7 +774,8 @@ private final class AppearanceSettingsView: NSView {
         trayCard.addSubview(folderStatus)
         let refreshFolderControls = { [weak folderRow, weak chooseFolder, weak automaticFolder, weak folderStatus] in
             let custom = Settings.screenshotTrayFolderPath
-            let folder = ScreenshotFolder.resolve(custom: custom)
+            let folder = (Settings.screenshotTrayEnabled ? (NSApp.delegate as? AppDelegate)?.watchedScreenshotFolder : nil)
+                ?? ScreenshotFolder.resolve(custom: custom)
             let path = ((folder?.path ?? custom) as NSString).abbreviatingWithTildeInPath
             let mode = custom.isEmpty ? "Automatic: follows macOS" : "Custom"
             folderRow?.stringValue = "Folder: \(path) (\(mode))"
@@ -784,10 +785,8 @@ private final class AppearanceSettingsView: NSView {
             folderStatus?.stringValue = ScreenshotFolder.status(custom: custom,
                 enabled: Settings.screenshotTrayEnabled, readable: ScreenshotFolder.lastListingReadable)
         }
-        folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
+        folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { _ in
             refreshFolderControls()
-            folderStatus?.stringValue = ScreenshotFolder.status(custom: Settings.screenshotTrayFolderPath,
-                enabled: Settings.screenshotTrayEnabled, readable: note.userInfo?["readable"] as? Bool)
         }
         refreshFolderControls()
         folderStatus.settingsObserver = NotificationCenter.default.addObserver(forName: Settings.didChange, object: nil, queue: .main) { _ in refreshFolderControls() }
@@ -855,7 +854,8 @@ private final class AppearanceSettingsView: NSView {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.directoryURL = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+        panel.directoryURL = (Settings.screenshotTrayEnabled ? (NSApp.delegate as? AppDelegate)?.watchedScreenshotFolder : nil)
+            ?? ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Settings.screenshotTrayFolderPath = url.path
     }
