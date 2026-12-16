@@ -115,7 +115,8 @@ final class ScreenshotTrayController {
             }
         }
     }
-    func openFolder() { if let folder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) { NSWorkspace.shared.open(folder) } }
+    // Follow the adopted watch folder until sync installs the next one.
+    func openFolder() { if let folder = activeFolder { NSWorkspace.shared.open(folder) } }
     private func installWatcher(at url:URL) {
         stop(); configuredFolder=url; activeFolder=url
         ScreenshotFolder.lastListingReadable=nil
