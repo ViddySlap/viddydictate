@@ -80,7 +80,7 @@ final class DictationController {
     private var recentClipboardPanel: RecentClipboardPanel?
     private var dictionaryAddPanel: DictionaryAddPanel?
     var target: DictationTarget?
-    private var takeStartFrontPid: pid_t?
+    var takeStartFrontPid: pid_t?
     var targetWasNotesWindow = false
     /// Internal, not private (vdtpwg2 repair, part D): `TailCheckSelfTest`'s `hook-wired`/`hook-after-paste`
     /// arms drive a REAL `finalize()` call through the deterministic, AX-free no-target delivery branch, which
@@ -195,7 +195,7 @@ final class DictationController {
     var askParkedFlow: AskBackFlow?
     /// VDASK-5: the observers that keep the HUD's ? button current when the setting or a route changes.
     private var askToggleObservers: [NSObjectProtocol] = []
-    var askParkedTake: (target: DictationTarget?, wasNotes: Bool, landAtStart: Bool, noteTarget: NotesDictationTarget?)?
+    var askParkedTake: (target: DictationTarget?, startFrontPid: pid_t?, wasNotes: Bool, landAtStart: Bool, noteTarget: NotesDictationTarget?)?
 
     /// Test seams for the headless controller trace test (AskBackControllerSelfTest). Production leaves every
     /// field nil and the code takes its normal path. `resolve` replaces the route resolution, `reviewProvider`

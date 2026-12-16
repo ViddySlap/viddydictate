@@ -2,7 +2,7 @@
 
 | Behaviour | Status | Mac check |
 | --- | --- | --- |
-| Empty focus lookup paste fallback | MAC-PENDING | First take after reopening and next morning in a chat app, Bullseye off, empty AX focus lookup at start and delivery: same frontmost app pastes exactly once with normal undo. Switching apps mid-take still parks; Secure Input active still parks; an existing non-text focus still parks; Bullseye captured-target and no-target delivery stay unchanged. |
+| Empty focus lookup paste fallback | MAC-PENDING | First take after reopening and next morning in a chat app, Bullseye off, empty AX focus lookup at start and delivery: same frontmost app pastes exactly once with normal undo. On the Ask Back card, hold right Option then press Esc to resume the original take: its original start PID survives the new recording and full teardown, so empty AX focus with the original chat app still frontmost and Secure Input off pastes once. Switching apps mid-take still parks; Secure Input active still parks; an existing non-text focus still parks; Bullseye captured-target and no-target delivery stay unchanged. |
 
 Run the rail from the repository root:
 

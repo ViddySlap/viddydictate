@@ -289,7 +289,7 @@ extension DictationController {
     /// discards the new take and resumes the old one.
     func askStartNewTake() {
         askParkedFlow = askFlow
-        askParkedTake = (target, targetWasNotesWindow, takeLandAtStart, notesDelivery.noteTarget)
+        askParkedTake = (target, takeStartFrontPid, targetWasNotesWindow, takeLandAtStart, notesDelivery.noteTarget)
         askFlow = nil
         endAskFlowUI()
         state = .idle
@@ -355,6 +355,7 @@ extension DictationController {
         hud.hide()
         if let saved = saved {
             target = saved.target
+            takeStartFrontPid = saved.startFrontPid
             targetWasNotesWindow = saved.wasNotes
             takeLandAtStart = saved.landAtStart
             notesDelivery.noteTarget = saved.noteTarget
