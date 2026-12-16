@@ -765,11 +765,8 @@ private final class AppearanceSettingsView: NSView {
         let automaticFolder = NSButton(title: "Use automatic", target: self, action: #selector(automaticScreenshotFolder))
         automaticFolder.frame = NSRect(x: 124, y: 192, width: 130, height: 26)
         trayCard.addSubview(automaticFolder)
-        let initialFolderStatus: String
-        if !Settings.screenshotTrayEnabled { initialFolderStatus = "" }
-        else if ScreenshotFolder.lastListingReadable == false { initialFolderStatus = "Can't read the screenshots folder" }
-        else if ScreenshotFolder.lastListingReadable == true { initialFolderStatus = "Screenshots folder is readable" }
-        else { initialFolderStatus = "Checking screenshots folder…" }
+        let initialFolderStatus = ScreenshotFolder.status(custom: Settings.screenshotTrayFolderPath,
+            enabled: Settings.screenshotTrayEnabled, readable: ScreenshotFolder.lastListingReadable)
         let folderStatus = ScreenshotFolderStatusLabel(labelWithString: initialFolderStatus)
         folderStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-folder-status")
         folderStatus.font = .systemFont(ofSize: 10.5); folderStatus.textColor = .secondaryLabelColor
@@ -778,18 +775,19 @@ private final class AppearanceSettingsView: NSView {
         let refreshFolderControls = { [weak folderRow, weak chooseFolder, weak automaticFolder, weak folderStatus] in
             let custom = Settings.screenshotTrayFolderPath
             let folder = ScreenshotFolder.resolve(custom: custom)
-            let path = (folder.path as NSString).abbreviatingWithTildeInPath
-            let mode = ScreenshotFolder.customFolder(custom) == nil ? "Automatic: follows macOS" : "Custom"
+            let path = ((folder?.path ?? custom) as NSString).abbreviatingWithTildeInPath
+            let mode = custom.isEmpty ? "Automatic: follows macOS" : "Custom"
             folderRow?.stringValue = "Folder: \(path) (\(mode))"
-            folderRow?.toolTip = folder.path
+            folderRow?.toolTip = folder?.path ?? custom
             chooseFolder?.isEnabled = Settings.screenshotTrayEnabled
             automaticFolder?.isEnabled = Settings.screenshotTrayEnabled && !custom.isEmpty
-            if !Settings.screenshotTrayEnabled { folderStatus?.stringValue = "" }
-            else if ScreenshotFolder.lastListingReadable == nil { folderStatus?.stringValue = "Checking screenshots folder…" }
+            folderStatus?.stringValue = ScreenshotFolder.status(custom: custom,
+                enabled: Settings.screenshotTrayEnabled, readable: ScreenshotFolder.lastListingReadable)
         }
         folderStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotFolderStatus"), object: nil, queue: .main) { [weak folderStatus] note in
             refreshFolderControls()
-            folderStatus?.stringValue = !Settings.screenshotTrayEnabled ? "" : ((note.userInfo?["readable"] as? Bool == false) ? "Can't read the screenshots folder" : "Screenshots folder is readable")
+            folderStatus?.stringValue = ScreenshotFolder.status(custom: Settings.screenshotTrayFolderPath,
+                enabled: Settings.screenshotTrayEnabled, readable: note.userInfo?["readable"] as? Bool)
         }
         refreshFolderControls()
         folderStatus.settingsObserver = NotificationCenter.default.addObserver(forName: Settings.didChange, object: nil, queue: .main) { _ in refreshFolderControls() }

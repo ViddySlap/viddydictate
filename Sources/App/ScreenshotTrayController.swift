@@ -78,7 +78,12 @@ final class ScreenshotTrayController {
     func sync() {
         dispatchPrecondition(condition:.onQueue(.main))
         guard Settings.screenshotTrayEnabled else { stop(); activeFolder=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath); return }
-        let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+        guard let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) else {
+            stop(); activeFolder=nil; configuredFolder=nil
+            ScreenshotFolder.lastListingReadable=false
+            onFolderStatus?(false)
+            return
+        }
         if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
     }
     func showLatest() {
@@ -110,7 +115,7 @@ final class ScreenshotTrayController {
             }
         }
     }
-    func openFolder() { NSWorkspace.shared.open(activeFolder) }
+    func openFolder() { if let folder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) { NSWorkspace.shared.open(folder) } }
     private func installWatcher(at url:URL) {
         stop(); configuredFolder=url; activeFolder=url
         ScreenshotFolder.lastListingReadable=nil
@@ -155,7 +160,7 @@ final class ScreenshotTrayController {
         if !Settings.screenshotTrayHoverEnlarge { hoverToken=UUID(); if let item=current { shrink(id:item.id) } }
     }
     private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage,isRecording:Bool) {
-        guard Settings.screenshotTrayEnabled, url.deletingLastPathComponent().standardizedFileURL == activeFolder.standardizedFileURL,
+        guard Settings.screenshotTrayEnabled, url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,
               let screen=screenUnderPointer(),
               watermark.admit(birth:date,name:url.lastPathComponent) else { return }
         let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),isRecording:isRecording,screen:screen)
