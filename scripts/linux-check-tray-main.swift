@@ -271,7 +271,10 @@ let unreadable=dirA.appendingPathComponent("Screenshot 2026-12-11 at 4.35.12 PM.
 try! Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==")!.write(to:unreadable)
 try! FileManager.default.setAttributes([.posixPermissions:0],ofItemAtPath:unreadable.path)
 let listed=try! FileManager.default.contentsOfDirectory(at:dirA,includingPropertiesForKeys:nil)
-check(listed.contains(unreadable) && ScreenshotTrayModel.OpenFile(url:unreadable) == nil,"R3 M2 listable directory with unreadable entry")
+// Darwin may enumerate /private/var/... for a scratch URL spelled /var/... .
+// Compare the same canonical identity as the neighbouring folder-symlink checks.
+check(listed.contains { $0.resolvingSymlinksInPath().standardizedFileURL == unreadable.resolvingSymlinksInPath().standardizedFileURL },"R3 M2 listable directory includes unreadable entry")
+check(ScreenshotTrayModel.OpenFile(url:unreadable) == nil,"R3 M2 unreadable entry refuses a read descriptor")
 let before=ScreenshotTrayModel.metadata(at:unreadable)!
 let unreadableID=ScreenshotWatcherModel.Identity(inode:before.identity.inode,name:unreadable.lastPathComponent)
 let unreadableBaseline=ScreenshotWatcherModel.baseline([unreadableID])

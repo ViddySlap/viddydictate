@@ -1176,7 +1176,9 @@ enum FeatureTourRenderCases {
     }
 
     /// The selected button's glow: set on its layer, and in the pixels 3 pt left of it, which must stand off the
-    /// bare panel in the page's margin at the same height. The light and dark comparison alone would pass two
+    /// bare panel in the page's margin at the same height. Sample at quarter height, above the centred page
+    /// dots: with fourteen dots the left-of-Back midpoint is inside the last dot, not bare panel.
+    /// The light and dark comparison alone would pass two
     /// renders that had both lost it.
     private static func glowProblems(of button: NSView?, in view: NSView,
                                      pixels: SelfTestRenderCapture.Pixels?) -> [String] {
@@ -1186,7 +1188,7 @@ enum FeatureTourRenderCases {
             problems.append("layer: shadow opacity \(layer.shadowOpacity), radius \(Int(layer.shadowRadius)), "
                 + "masks \(layer.masksToBounds)")
         }
-        let y = button.frame.midY
+        let y = button.frame.minY + button.frame.height / 4
         guard let pixels,
               let beside = pixels.bounds(of: NSRect(x: button.frame.minX - 3, y: y, width: 1, height: 1), in: view),
               let margin = pixels.bounds(of: NSRect(x: 12, y: y, width: 1, height: 1), in: view) else {

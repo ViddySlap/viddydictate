@@ -261,3 +261,32 @@ drag, hover enlargement, and cleanup retain slice 2 and 3 item-id/token behavior
 | Original URL, drag, and cleanup | MAC-PENDING | Copy file carries the original URL and is SyntheticPasteboard-marked; drag carries the staged copy; either copy menu item never arms cleanup; accepted external drag follows slice 3 cleanup checks. |
 | Replacement and delayed jobs | MAC-PENDING | Replace recording A with B during candidate decode, delayed click, reload, context menu, drag, or cleanup wait; no operation is redirected to B and stale jobs cannot hide or trash it. |
 | Mac self-test target | MAC-PENDING | Build both app and self-test targets; Linux Foundation tests and parse checks do not establish AVFoundation/AppKit runtime behavior. |
+
+### Mac repair round 2 — vdmacfix-r3 (2026-12-16)
+
+Repair against checkout `9e62bc6`, using the supplied mac2 worker-result.txt,
+full-tray-models.txt and full-render.txt. No app launched, Mac contacted, or commit made.
+
+| Finding | Classification and cause | Repair and evidence |
+| --- | --- | --- |
+| G1, R3 M2 unreadable baseline | Stale URL comparison (Mac confirmation pending). Enumeration can spell the temporary parent `/private/var/...` while the fixture spells `/var/...`; URL equality is not filesystem identity. | Canonicalize both listing and fixture URLs, as the adjacent two folder-symlink assertions already do. Split listing membership and read-descriptor refusal into independent assertions; the read denial requirement is unchanged. `OpenFile` uses `open(O_RDONLY | O_NOFOLLOW | O_NONBLOCK)` and checks the descriptor with `fstat`; it does not use `O_EVTONLY` unless explicitly requested. Mode 0 denies an ordinary owner's read; root can bypass it. No evidence here establishes the Mac runner's uid or the failing half of the old compound assertion. |
+| G2, dark Back glow negative control | Stale pixel probe: a page dot is sampled as glow. Since `1bf9e07`, the tour grew from 13 to 14 pages. The Dictation-only 32 pt tightening changes uniform page height, but not footer-relative horizontal geometry. | At width 620, margin 24 and button widths 90, Next starts at x=506, Back at x=406, and the old probe is x=403 at button y+14. Thirteen dots span x=223…398; fourteen span x=216…405, with the last dot at x=398…405 and y+10.5…17.5. Thus the probe now hits that dot. Sample at button quarter height (y+7), above the dots and still 3 pt left of the button. Both positive and negative controls use this probe; the threshold and requirement for BOTH layer and pixel failures are unchanged. Product styling remains unchanged: Back has shadow opacity 0 and masks enabled; Next has radius 10 and opacity 0.55. |
+
+Validation on Linux:
+
+- `/home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc -parse scripts/linux-check-tray-main.swift`: rc=0.
+- `/home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc -parse Sources/SelfTest/FeatureTourRender.swift`: rc=0.
+- `mkdir -p /tmp/vdtl; HOME=/tmp/vdtl TMPDIR=/tmp/vdtl bash scripts/linux-check-tray.sh`: rc=0.
+- `bash scripts/linux-check-clippop.sh`: rc=0 (25 checks).
+
+Mac rerun remains required; Linux parsing does not establish AppKit runtime behavior.
+For G1, run tray-models as the ordinary user: both the canonical membership and
+mode-0 read-descriptor refusal assertions must pass independently. If refusal fails,
+record effective uid, file mode/owner and the ordinary read-open result/errno before
+changing product code; quarantine does not explain two URL spellings.
+For G2, capture the hosted page-2 footer and compare RGB at (403, buttonY+14)
+and (403, buttonY+7) with the margin at x=12 at each height. The first coordinate
+should hit the last dot; the second must have distance below 0.05 from the panel,
+while Next's quarter-height sample must retain distance at least 0.05. Rerun the
+positive glow rows and the negative control. The supplied Mac run's two known
+`practice box ALIVE` (VDTOUR LEAK1) failures remain outside this repair.
