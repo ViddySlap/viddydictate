@@ -159,10 +159,10 @@ enum CaptureInventorySelfTest {
         }
         constructions.sort { ($0.file, $0.index) < ($1.file, $1.index) }
 
-        reporter.record("capture inventory: the table is 18 distinct rows, #1-#11 HUD and #12-#18 not",
-                        table.map(\.number) == Array(1...18)
-                            && Set(table.map { "\($0.file) \($0.scope)" }).count == 18
-                            && table.allSatisfy { ($0.coverage == .notHUD) == ($0.number > 11) })
+        reporter.record("capture inventory: the table is 20 distinct rows, #1-#11 and #19-#20 HUD, #12-#18 not",
+                        table.map(\.number) == Array(1...20)
+                            && Set(table.map { "\($0.file) \($0.scope)" }).count == 20
+                            && table.allSatisfy { ($0.coverage == .notHUD) == (12...18).contains($0.number) })
 
         func found(_ row: Row) -> [Site] {
             constructions.filter { $0.file == row.file && $0.place.scope == row.scope }
