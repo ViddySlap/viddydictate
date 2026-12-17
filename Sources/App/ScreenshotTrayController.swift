@@ -14,11 +14,22 @@ final class ScreenshotTrayController {
         var target: ScreenshotTrayModel.GestureTarget { .init(id:id,identity:identity,url:url) }
         var image: NSImage?
         let isRecording: Bool
-        let screen: NSScreen
+        var screen: NSScreen
         var token=UUID()
         var enlarged=false
         var isVisible=false
     }
+    private var moving=false
+    private var pending: LiveItem?
+    private var deferredLatest=false
+    private var deadline: Date?
+    private var moveTimer: Timer?
+    private var outsideLocal: Any?
+    private var outsideGlobal: Any?
+    private var spaceObserver: NSObjectProtocol?
+    private var screenObserver: NSObjectProtocol?
+    private var pendingLayout=false
+    private var suppressHover=false
     private let panel = ScreenshotTrayPanel()
     private var watcher: ScreenshotWatcher?
     private var generation=UUID()
@@ -53,8 +64,22 @@ final class ScreenshotTrayController {
         panel.onHover = { [weak self] in self?.hover($0) }
         panel.onDragEnded = { [weak self] id,point,operation,started in self?.dragEnded(id:id,point:point,operation:operation,started:started) }
         panel.onGestureInvalidated = { [weak self] in self?.cancelStage() }
+        panel.onPlacement = { [weak self] action in
+            guard let self else { return }
+            if action == "move" { self.placeTrayNow() }
+            else if action == "cancel" { self.endMove() }
+            else if action == "settings" { (NSApp.delegate as? AppDelegate)?.showScreenshotTraySettings() }
+            else if action == "custom", Settings.screenshotTrayCustomLocations.lastDisplay == nil { self.placeTrayNow() }
+            else { self.endMove(); Settings.screenshotTrayCorner=action }
+        }
+        panel.onMoveDrop = { [weak self] in self?.dropMove() }
+        panel.onMoveActivity = { [weak self] in self?.armMoveTimeout() }
+        panel.onHoldEnded = { [weak self] in if self?.pendingLayout == true { self?.relayout() } }
+        screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in self?.endMove(); self?.relayout() }
+        spaceObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main) { [weak self] _ in self?.relayout() }
         sweepStagedCopies()
         escapeMonitor=NSEvent.addLocalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            if event.keyCode == 53, let self, self.moving { self.endMove(); return nil }
             if event.keyCode == 53, let self, let item=self.current, item.enlarged {
                 self.dismiss(id:item.id,token:item.token); return nil
             }
@@ -62,6 +87,7 @@ final class ScreenshotTrayController {
         }
         // AppKit delivers global monitors on main; capture the gesture target here.
         globalEscapeMonitor=NSEvent.addGlobalMonitorForEvents(matching:.keyDown) { [weak self] event in
+            if event.keyCode == 53, let self, self.moving { self.endMove(); return }
             guard event.keyCode == 53, let self, let item=self.current, item.enlarged else { return }
             self.dismiss(id:item.id,token:item.token)
         }
@@ -69,15 +95,18 @@ final class ScreenshotTrayController {
         sync()
     }
     deinit {
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         if let globalEscapeMonitor { NSEvent.removeMonitor(globalEscapeMonitor) }
         stop()
     }
     func start() { sync() }
-    func cancelPendingCleanupForTermination() { cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
+    func cancelPendingCleanupForTermination() { endMove(); cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
     func stop() {
         dispatchPrecondition(condition:.onQueue(.main))
+        endMove(); pending=nil
         generation=UUID(); cleanupLedger.cancelAll(); dragFacts.removeAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
         retireCurrent(); watermark = .init()
     }
@@ -93,6 +122,7 @@ final class ScreenshotTrayController {
         if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
     }
     func showLatest() {
+        if moving { deferredLatest=true; return }
         guard let item=current, valid(item) else { retireCurrent(); return }
         if item.image != nil {
             let wasVisible=item.isVisible
@@ -145,7 +175,7 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token else { return }
             ScreenshotFolder.lastListingReadable=nil
             self.activeFolder=folder
-            self.panel.resetInteractions(); self.retireCurrent()
+            self.endMove(); self.pending=nil; self.panel.resetInteractions(); self.retireCurrent()
             self.watermark.resetForFolderChange()
         }
         w.onTick={ [weak self] in
@@ -157,16 +187,17 @@ final class ScreenshotTrayController {
                   reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if !ok { self.retireCurrent() }
+            if !ok { self.endMove(); self.pending=nil; self.retireCurrent() }
         }
         watcher=w; w.start()
     }
     private func settingsChanged() {
+        if moving && (lastCorner != Settings.screenshotTrayCorner || !Settings.screenshotTrayEnabled || configuredFolder != ScreenshotFolder.resolve(custom:Settings.screenshotTrayFolderPath)) { endMove() }
         if !Settings.screenshotTrayCleanup || !Settings.screenshotTrayEnabled { cleanupLedger.cancelAll() }
         let durationChanged = lastDuration != Settings.screenshotTrayDurationSeconds
         lastDuration = Settings.screenshotTrayDurationSeconds
         sync()
-        if durationChanged, let item=current { cancelExpiry(); if item.isVisible && !item.enlarged { scheduleExpiry(id:item.id) } }
+        if durationChanged, !moving, let item=current { cancelExpiry(); if item.isVisible && !item.enlarged { scheduleExpiry(id:item.id) } }
         if lastCorner != Settings.screenshotTrayCorner {
             lastCorner=Settings.screenshotTrayCorner
             if let item=current, item.isVisible { present(item) }
@@ -178,6 +209,7 @@ final class ScreenshotTrayController {
               let screen=screenUnderPointer(),
               watermark.admit(birth:date,name:url.lastPathComponent) else { return }
         let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),isRecording:isRecording,screen:screen)
+        if moving { pending=item; return }
         reloadToken=UUID(); cancelExpiry(); hoverToken=UUID(); current=item
         present(item); scheduleExpiry(id:item.id)
     }
@@ -185,28 +217,41 @@ final class ScreenshotTrayController {
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
     private func frame(_ item:LiveItem) -> NSRect? {
         guard let image=item.image else { return nil }
-        let f=item.screen.visibleFrame
+        let screens=availableScreens()
+        guard !screens.isEmpty else { return nil }
+        let screen=screens.first(where:{ screenID($0)==screenID(item.screen) }) ?? mainScreen()!
+        if current?.id == item.id { current?.screen=screen }
+        let f=screen.visibleFrame
         let size = item.enlarged ? ScreenshotTrayModel.hoverSize(width:image.size.width,height:image.size.height,visibleWidth:f.width,visibleHeight:f.height) : ScreenshotTrayModel.restSize(width:image.size.width,height:image.size.height)
+        if ScreenshotTrayModel.position(Settings.screenshotTrayCorner) == .custom,
+           let placement=ScreenshotTrayModel.customPlacement(size:ScreenshotTrayModel.restSize(width:image.size.width,height:image.size.height),locations:Settings.screenshotTrayCustomLocations,displays:displays()) {
+            let rest=rect(placement.frame)
+            if !item.enlarged { return rest }
+            let visible=screens[placement.displayIndex].visibleFrame
+            return NSRect(x:min(max(rest.midX-size.width/2,visible.minX),visible.maxX-size.width),y:min(max(rest.midY-size.height/2,visible.minY),visible.maxY-size.height),width:size.width,height:size.height)
+        }
         let r=ScreenshotTrayModel.placement(size:size,visible:.init(x:f.minX,y:f.minY,width:f.width,height:f.height),corner:ScreenshotTrayModel.corner(Settings.screenshotTrayCorner))
         return NSRect(x:r.x,y:r.y,width:r.width,height:r.height)
     }
     private func present(_ item:LiveItem) {
-        guard current?.id==item.id, let image=item.image, let rect=frame(item) else { return }
+        guard !moving, current?.id==item.id, let image=item.image, let rect=frame(item) else { return }
         panel.show(image:image,target:item.target,frame:rect,isRecording:item.isRecording); current?.isVisible=true; onAvailabilityChange?(true)
     }
-    private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return NSScreen.screens.first(where:{$0.frame.contains(p)}) ?? NSScreen.main }
+    private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return availableScreens().first(where:{$0.frame.contains(p)}) ?? NSScreen.main }
     private func scheduleExpiry(id:UUID) {
         guard current?.id == id else { return }
         cancelExpiry()
         let seconds=TimeInterval(Settings.screenshotTrayDurationSeconds)
         guard seconds>0, let token=current?.token else { return }
+        deadline=Date().addingTimeInterval(seconds)
         let epoch=generation
         DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
             guard let self, self.generation==epoch, self.current?.id==id, self.current?.token==token, self.current?.enlarged == false else { return }
+            guard !self.moving else { return }
             self.current?.isVisible=false; self.current?.image=nil; self.hoverToken=UUID(); self.panel.clearDisplay(); self.panel.orderOut(nil); self.onAvailabilityChange?(true)
         }
     }
-    private func cancelExpiry() { current?.token=UUID() }
+    private func cancelExpiry() { current?.token=UUID(); deadline=nil }
     private func dismiss(id:UUID,token:UUID) { guard current?.id==id,current?.token==token else { return }; retireCurrent() }
     private func retireCurrent() {
         reloadToken=UUID(); cancelExpiry(); hoverToken=UUID(); current=nil; panel.clearDisplay(); panel.orderOut(nil); onAvailabilityChange?(false)
@@ -214,7 +259,8 @@ final class ScreenshotTrayController {
     }
     private func hover(_ inside:Bool) {
         hoverToken=UUID()
-        guard Settings.screenshotTrayHoverEnlarge, let item=current, item.isVisible else { return }
+        if !inside { suppressHover=false }
+        guard !moving, !suppressHover, Settings.screenshotTrayHoverEnlarge, let item=current, item.isVisible else { return }
         let token=hoverToken, epoch=generation, id=item.id
         DispatchQueue.main.asyncAfter(deadline:.now()+(inside ? 0.15 : 0.2)) { [weak self] in
             guard let self, self.generation==epoch, self.hoverToken==token, self.current?.id==id else { return }
@@ -234,6 +280,7 @@ final class ScreenshotTrayController {
     }
     private func perform(_ action:String,target item:ScreenshotTrayModel.GestureTarget) {
         dispatchPrecondition(condition:.onQueue(.main))
+        guard !moving else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
         guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; return }
@@ -251,6 +298,82 @@ final class ScreenshotTrayController {
         case "drag": stage(item)
         default: break
         }
+    }
+    private func availableScreens() -> [NSScreen] {
+        // Mirrored safe areas have one active representative, preferring CG main.
+        let sorted=NSScreen.screens.sorted { screenID($0)==CGMainDisplayID() && screenID($1) != CGMainDisplayID() }
+        var result: [NSScreen]=[]
+        for screen in sorted where !result.contains(where:{ $0.visibleFrame == screen.visibleFrame }) { result.append(screen) }
+        return result
+    }
+    private func screenID(_ screen:NSScreen) -> CGDirectDisplayID { (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
+    private func identity(_ screen:NSScreen) -> UUID? {
+        guard let uuid=CGDisplayCreateUUIDFromDisplayID(screenID(screen))?.takeRetainedValue() else { return nil }
+        return UUID(uuidString:CFUUIDCreateString(nil,uuid) as String)
+    }
+    private func mainScreen() -> NSScreen? { availableScreens().first { screenID($0)==CGMainDisplayID() } ?? availableScreens().first }
+    private func modelRect(_ r:NSRect) -> ScreenshotTrayModel.Rect { .init(x:r.minX,y:r.minY,width:r.width,height:r.height) }
+    private func rect(_ r:ScreenshotTrayModel.Rect) -> NSRect { NSRect(x:r.x,y:r.y,width:r.width,height:r.height) }
+    private func displays() -> [ScreenshotTrayModel.Display] { availableScreens().map { .init(identity:identity($0),visible:modelRect($0.visibleFrame),isMain:screenID($0)==CGMainDisplayID()) } }
+    func placeTrayNow(on screen:NSScreen? = nil) {
+        guard !moving, !panel.externalDrag else { return }
+        reloadToken=UUID(); cancelStage(); cleanupLedger.cancelAll(); hoverToken=UUID(); panel.resetInteractions()
+        if current?.enlarged == true { current?.enlarged=false; if let id=current?.id { scheduleExpiry(id:id) } }
+        var start=current.flatMap { $0.isVisible ? frame($0) : nil }
+        if start == nil {
+            let locations=Settings.screenshotTrayCustomLocations
+            let placement=ScreenshotTrayModel.customPlacement(size:.init(width:72,height:72),locations:locations,displays:displays())
+            if let placement { start=rect(placement.frame) }
+            else if let screen=screen ?? mainScreen() { start=rect(ScreenshotTrayModel.customFrame(size:.init(width:72,height:72),visible:modelRect(screen.visibleFrame),point:.init(u:1,v:0))) }
+        }
+        guard let start else { return }
+        moving=true; panel.setFrame(start,display:true); panel.setMoving(true); panel.orderFrontRegardless(); suppressHover=true
+        outsideLocal=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]) { [weak self] event in
+            if let self, event.window !== self.panel { self.endMove() }; return event
+        }
+        outsideGlobal=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown]) { [weak self] _ in self?.endMove() }
+        armMoveTimeout()
+    }
+    private func armMoveTimeout() {
+        moveTimer?.invalidate()
+        moveTimer=Timer.scheduledTimer(withTimeInterval:15,repeats:false) { [weak self] _ in
+            guard let self else { return }; if self.panel.moveHeld { self.armMoveTimeout() } else { self.endMove() }
+        }
+    }
+    private func dropMove() {
+        guard moving else { return }
+        let rest=modelRect(panel.frame), pointer=NSEvent.mouseLocation, screens=availableScreens()
+        let index=ScreenshotTrayModel.dropDisplay(rest:rest,pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),displays:displays())
+        var success=false
+        // End the session before the synchronous Settings notification can reenter it.
+        if let index, screens.indices.contains(index), let id=identity(screens[index]), let point=ScreenshotTrayModel.inverseDrop(rest:rest,visible:modelRect(screens[index].visibleFrame),display:id) {
+            moving=false
+            success=Settings.commitScreenshotTrayPosition(display:id,point:point)
+            moving=true
+        }
+        endMove()
+        if !success { NotificationCenter.default.post(name:Notification.Name("VDScreenshotTrayMoveStatus"),object:nil,userInfo:["message":"Couldn't remember that spot"]) }
+    }
+    private func endMove() {
+        guard moving else { return }
+        moving=false; moveTimer?.invalidate(); moveTimer=nil
+        if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
+        if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
+        panel.setMoving(false)
+        let newest=pending; pending=nil
+        if let newest, Settings.screenshotTrayEnabled, valid(newest) { current=newest; present(newest); scheduleExpiry(id:newest.id) }
+        else if let item=current, valid(item), item.isVisible, Settings.screenshotTrayEnabled {
+            if let deadline, deadline <= Date() { current?.isVisible=false; current?.image=nil; panel.clearDisplay(); panel.orderOut(nil) }
+            else { present(item) }
+        } else { panel.clearDisplay(); panel.orderOut(nil); if let item=current, !valid(item) { retireCurrent() } }
+        if deferredLatest { deferredLatest=false; showLatest() }
+    }
+    private func relayout() {
+        if panel.interactionHeld { pendingLayout=true; if let item=current, !availableScreens().contains(where:{ screenID($0)==screenID(item.screen) }) { panel.orderOut(nil) }; return }
+        pendingLayout=false
+        guard let item=current, item.isVisible else { return }
+        if availableScreens().isEmpty { panel.orderOut(nil); return }
+        if item.enlarged { shrink(id:item.id) } else { present(item) }
     }
     private func stage(_ item:ScreenshotTrayModel.GestureTarget) {
         cancelStage()

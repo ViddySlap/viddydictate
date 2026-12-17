@@ -733,7 +733,7 @@ private final class AppearanceSettingsView: NSView {
 
         let trayY = captureCard.frame.maxY + 16
         addSubview(sectionHeader("SCREENSHOT TRAY", y: trayY))
-        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 260), identifier: "card.screenshot-tray")
+        let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 360), identifier: "card.screenshot-tray")
         addSubview(trayCard)
         let enabled = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22)); enabled.state = Settings.screenshotTrayEnabled ? .on : .off
         enabled.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-enabled"); enabled.target = self; enabled.action = #selector(toggleScreenshotTray(_:)); trayCard.addSubview(enabled)
@@ -744,35 +744,79 @@ private final class AppearanceSettingsView: NSView {
         if let preset = ScreenshotTrayModel.durationPresets.firstIndex(of: Settings.screenshotTrayDurationSeconds) { duration.selectItem(at: preset) }
         else { duration.stringValue = String(Settings.screenshotTrayDurationSeconds) }
         duration.target = self; duration.action = #selector(screenshotDurationChanged(_:)); trayCard.addSubview(duration)
-        let corner = NSPopUpButton(frame: NSRect(x: 214, y: 44, width: 150, height: 26), pullsDown: false)
-        for c in ScreenshotTrayModel.Corner.allCases { corner.addItem(withTitle: c.rawValue); corner.lastItem?.representedObject = c.rawValue }
-        corner.selectItem(withTitle: Settings.screenshotTrayCorner); corner.target = self; corner.action = #selector(screenshotCornerChanged(_:)); trayCard.addSubview(corner)
-        let hover = NSSwitch(frame: NSRect(x: 14, y: 80, width: 40, height: 22)); hover.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
+        trayCard.addSubview(plainLabel("Position", x: 214, y: 47, w: 60, bold: false))
+        let corner = NSPopUpButton(frame: NSRect(x: 278, y: 44, width: 150, height: 26), pullsDown: false)
+        corner.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-position")
+        for position in ScreenshotTrayModel.Position.allCases {
+            let title: String
+            switch position {
+            case .lowerRight: title = "Lower right"
+            case .lowerLeft: title = "Lower left"
+            case .upperRight: title = "Upper right"
+            case .upperLeft: title = "Upper left"
+            case .custom: title = "Custom"
+            }
+            corner.addItem(withTitle: title)
+            corner.lastItem?.representedObject = position.rawValue
+        }
+        corner.target = self; corner.action = #selector(screenshotCornerChanged(_:)); trayCard.addSubview(corner)
+        let place = NSButton(title: "Place the tray now", target: self, action: #selector(placeScreenshotTray))
+        place.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-place")
+        place.frame = NSRect(x: 14, y: 78, width: 160, height: 26)
+        trayCard.addSubview(place)
+        let reset = NSButton(title: "Reset position", target: self, action: #selector(resetScreenshotTrayPosition))
+        reset.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-reset-position")
+        reset.frame = NSRect(x: 184, y: 78, width: 140, height: 26)
+        trayCard.addSubview(reset)
+        let moveStatus = ScreenshotFolderStatusLabel(labelWithString: "")
+        moveStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-move-status")
+        moveStatus.font = .systemFont(ofSize: 10.5); moveStatus.textColor = .secondaryLabelColor
+        moveStatus.frame = NSRect(x: 14, y: 110, width: trayCard.bounds.width - 28, height: 16)
+        moveStatus.maximumNumberOfLines = 1
+        moveStatus.lineBreakMode = .byTruncatingTail
+        trayCard.addSubview(moveStatus)
+        moveStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotTrayMoveStatus"), object: nil, queue: .main) { [weak moveStatus] note in
+            guard let message = note.userInfo?["message"] as? String else { return }
+            moveStatus?.stringValue = message
+            moveStatus?.toolTip = message
+        }
+        let hover = NSSwitch(frame: NSRect(x: 14, y: 140, width: 40, height: 22)); hover.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
         hover.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-hover-enlarge"); hover.target = self; hover.action = #selector(toggleScreenshotHover(_:)); trayCard.addSubview(hover)
-        trayCard.addSubview(plainLabel("Enlarge while hovering", x: 66, y: 82, w: 230, bold: false))
-        let cleanup = NSSwitch(frame: NSRect(x: 14, y: 110, width: 40, height: 22)); cleanup.state = Settings.screenshotTrayCleanup ? .on : .off
+        trayCard.addSubview(plainLabel("Enlarge while hovering", x: 66, y: 142, w: 230, bold: false))
+        trayCard.addSubview(hint("Off by default. Turn on to enlarge previews.", y: 166, width: trayCard.bounds.width - 80, x: 66))
+        let cleanup = NSSwitch(frame: NSRect(x: 14, y: 210, width: 40, height: 22)); cleanup.state = Settings.screenshotTrayCleanup ? .on : .off
         cleanup.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-cleanup"); cleanup.target = self; cleanup.action = #selector(toggleScreenshotCleanup(_:)); trayCard.addSubview(cleanup)
-        trayCard.addSubview(plainLabel("Clean up screenshots I use", x: 66, y: 112, w: 250, bold: false))
-        trayCard.addSubview(hint("Enter 5–3600 seconds (0 = until dismissed). Drag copies stay available for 24 hours.", y: 137, width: trayCard.bounds.width - 28, x: 14))
+        trayCard.addSubview(plainLabel("Clean up screenshots I use", x: 66, y: 212, w: 250, bold: false))
+        trayCard.addSubview(hint("Enter 5–3600 seconds (0 = until dismissed). Drag copies stay available for 24 hours.", y: 237, width: trayCard.bounds.width - 28, x: 14))
         let folderRow = NSTextField(labelWithString: "")
-        folderRow.frame = NSRect(x: 14, y: 170, width: trayCard.bounds.width - 28, height: 18)
+        folderRow.frame = NSRect(x: 14, y: 270, width: trayCard.bounds.width - 28, height: 18)
         folderRow.font = .systemFont(ofSize: 11)
         folderRow.lineBreakMode = .byTruncatingMiddle
         trayCard.addSubview(folderRow)
         let chooseFolder = NSButton(title: "Choose…", target: self, action: #selector(chooseScreenshotFolder))
-        chooseFolder.frame = NSRect(x: 14, y: 192, width: 100, height: 26)
+        chooseFolder.frame = NSRect(x: 14, y: 292, width: 100, height: 26)
         trayCard.addSubview(chooseFolder)
         let automaticFolder = NSButton(title: "Use automatic", target: self, action: #selector(automaticScreenshotFolder))
-        automaticFolder.frame = NSRect(x: 124, y: 192, width: 130, height: 26)
+        automaticFolder.frame = NSRect(x: 124, y: 292, width: 130, height: 26)
         trayCard.addSubview(automaticFolder)
         let initialFolderStatus = ScreenshotFolder.status(custom: Settings.screenshotTrayFolderPath,
             enabled: Settings.screenshotTrayEnabled, readable: ScreenshotFolder.lastListingReadable)
         let folderStatus = ScreenshotFolderStatusLabel(labelWithString: initialFolderStatus)
         folderStatus.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-folder-status")
         folderStatus.font = .systemFont(ofSize: 10.5); folderStatus.textColor = .secondaryLabelColor
-        folderStatus.frame = NSRect(x: 14, y: 230, width: trayCard.bounds.width - 28, height: 16)
+        folderStatus.frame = NSRect(x: 14, y: 330, width: trayCard.bounds.width - 28, height: 16)
         trayCard.addSubview(folderStatus)
-        let refreshFolderControls = { [weak folderRow, weak chooseFolder, weak automaticFolder, weak folderStatus] in
+        let refreshFolderControls = { [weak folderRow, weak chooseFolder, weak automaticFolder, weak folderStatus, weak enabled, weak duration, weak corner, weak place, weak reset, weak hover, weak cleanup] in
+            let active = Settings.screenshotTrayEnabled
+            enabled?.state = active ? .on : .off
+            duration?.isEnabled = active
+            corner?.isEnabled = active
+            place?.isEnabled = active
+            reset?.isEnabled = active && !Settings.screenshotTrayCustomLocations.displays.isEmpty
+            hover?.isEnabled = active
+            hover?.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
+            cleanup?.isEnabled = active
+            if let item = corner?.itemArray.first(where: { ($0.representedObject as? String) == Settings.screenshotTrayCorner }) { corner?.select(item) }
             let custom = Settings.screenshotTrayFolderPath
             let folder = (Settings.screenshotTrayEnabled ? (NSApp.delegate as? AppDelegate)?.watchedScreenshotFolder : nil)
                 ?? ScreenshotFolder.resolve(custom: custom)
@@ -870,7 +914,19 @@ private final class AppearanceSettingsView: NSView {
         if let preset=ScreenshotTrayModel.durationPresets.firstIndex(of:Settings.screenshotTrayDurationSeconds) { sender.selectItem(at:preset) }
         else { sender.stringValue=String(Settings.screenshotTrayDurationSeconds) }
     }
-    @objc private func screenshotCornerChanged(_ sender: NSPopUpButton) { if let value = sender.selectedItem?.representedObject as? String { Settings.screenshotTrayCorner = value } }
+    @objc private func screenshotCornerChanged(_ sender: NSPopUpButton) {
+        guard let value = sender.selectedItem?.representedObject as? String else { return }
+        let locations = Settings.screenshotTrayCustomLocations
+        if ScreenshotTrayModel.position(value) == .custom && locations.lastDisplay == nil {
+            // Keep the committed selection until a successful drop; cancellation changes nothing.
+            sender.select(sender.itemArray.first { ($0.representedObject as? String) == Settings.screenshotTrayCorner })
+            placeScreenshotTray()
+        } else {
+            Settings.screenshotTrayCorner = value
+        }
+    }
+    @objc private func placeScreenshotTray() { (NSApp.delegate as? AppDelegate)?.startTrayMove() }
+    @objc private func resetScreenshotTrayPosition() { Settings.resetScreenshotTrayPosition() }
     @objc private func toggleScreenshotHover(_ sender: NSSwitch) { Settings.screenshotTrayHoverEnlarge = sender.state == .on }
     @objc private func toggleScreenshotCleanup(_ sender: NSSwitch) { Settings.screenshotTrayCleanup = sender.state == .on }
 

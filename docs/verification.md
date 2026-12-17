@@ -326,3 +326,21 @@ The following rows describe required acceptance work, not implemented behavior c
 | Relayout expiry and hover | MAC-PENDING | Running deadline unchanged; enlarged forced shrink starts one duration only; Custom hover centers/clamps and returns exactly to rest; hover requires leave/reenter after drop. |
 | Settings card | MAC-PENDING | Position includes Custom; Place and Reset; reset disabled without records; visible hover toggle/hint and failure status; measured card does not overlap later controls and page fits 760 pt. Placement while disabled does not start watcher or request folder access. |
 | Normal gestures and permissions | MAC-PENDING | Image/recording drags and cleanup unchanged after exit; capture exclusion retained; no focus theft or new permissions; outside click/timeout remains usable without global Esc permissions. |
+
+| Slice 10C Settings tray check | State | Required evidence |
+|---|---|---|
+| Custom Position popup | MAC-PENDING | Four readable corner labels plus Custom; empty Custom enters placement and retains prior selection on cancel; saved Custom restores saved spot; corner changes retain custom records. |
+| Place and Reset buttons | MAC-PENDING | Place forwards to startTrayMove; both follow tray enabled state per slice 10C checklist; Reset additionally disabled without saved records and alone clears locations/selects Lower right. |
+| Hover and move status | MAC-PENDING | Hover reflects stored choice/default off; hint visible; VDScreenshotTrayMoveStatus message appears on one line, including failure text, without retaining a destroyed card observer. |
+| Settings tray layout | MAC-PENDING | Card 260 → 360 pt; lower folder controls shifted +100 pt (270/292/330), final status bottom 346 inside 360; Appearance scroll document follows card maxY +16. Existing 700×680 Settings window stays below 760 pt; scroll through all controls with no overlap. No dependent Settings height constants found in Sources/SelfTest; FeatureTourRender 760 pt page caps are unrelated and unchanged. |
+| Slice 10C Linux verification (2026-12-17) | PASS | swiftc -parse Sources/App/SettingsWindow.swift rc=0; swiftc -parse -D SELFTEST Sources/App/SettingsWindow.swift rc=0 (Swift 6.4.2 path); bash scripts/linux-check-tray.sh rc=0; bash scripts/linux-check-clippop.sh rc=0 (25 checks); git diff --check rc=0. AppKit compilation and visual/interaction evidence remain MAC-PENDING. |
+
+| Slice 10B panel/controller | State | Required Mac evidence (26 and 27) |
+|---|---|---|
+| Context menu | MAC-PENDING | File actions, separator, Move tray, checked Position submenu, Tray settings, Dismiss; moving offers Cancel move only. Beside Dock deferred. |
+| One drop and cancellation | MAC-PENDING | 4 pt threshold, one validated Settings commit, failed UUID status, click stays armed, Esc/outside click/15 s idle, no timeout while held; all monitors removed on exit. |
+| Move presentation | MAC-PENDING | Neutral tile and separate non-hit label; three 180 ms ±1.5 degree/2 pt cycles return to zero; stop on press; Reduce Motion steady outline. |
+| Move isolation/lifetime | MAC-PENDING | No file gestures/cleanup/hover while armed; latest pending wins; invalid pending discarded; displayed item resumes existing deadline or expires; reload token invalidated; disabled tile removed on exit. |
+| Live display recovery | MAC-PENDING | Custom fallback on CG main/first and return without writes; corners keep fallback through Show latest; running expiry retained and forced shrink starts duration once; ordinary press/staging/drag/menu defers relayout. |
+| Settings entry and normal gestures | MAC-PENDING | startTrayMove forwards Settings display; placement while disabled does not enable watcher; thumbnail starts at rest; hover requires leave/reenter; capture exclusion, image/recording drag and cleanup regressions. |
+| Slice 10B Linux verification (2026-12-17) | PASS | Swift 6.4.2 -parse of ScreenshotTrayPanel.swift, ScreenshotTrayController.swift and AppDelegate.swift, ordinary and -D SELFTEST: rc=0 each; bash scripts/linux-check-tray.sh rc=0; bash scripts/linux-check-clippop.sh rc=0 (25 checks); git diff --check rc=0. Parsing does not typecheck AppKit. Tray settings opens Appearance; automatic scrolling to tray card remains unimplemented. |

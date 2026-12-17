@@ -3,6 +3,9 @@ import Cocoa
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private lazy var screenshotTray = ScreenshotTrayController()
+    func startTrayMove() { screenshotTray.placeTrayNow(on:NSApp.keyWindow?.screen) }
+    func placeScreenshotTrayNow(on screen: NSScreen? = nil) { screenshotTray.placeTrayNow(on:screen) }
+    func showScreenshotTraySettings() { settingsWC.show(tab:.appearance) }
     var watchedScreenshotFolder: URL? { screenshotTray.watchedFolder }
     private let showLatestScreenshotItem = NSMenuItem(title: "Show latest screenshot", action: #selector(showLatestScreenshot), keyEquivalent: "")
     private let openScreenshotsFolderItem = NSMenuItem(title: "Open screenshots folder", action: #selector(openScreenshotsFolder), keyEquivalent: "")
