@@ -236,12 +236,24 @@ enum TrayStateMachineChecks {
             check(!M.acceptsMoveDrag(pressed:false),"entry reset ignores inherited drag")
             check(M.acceptsMoveDrag(pressed:true),"fresh down accepts drag")
         }
-        sequence("M38 expiry deferred until press and external drag release") { r in
-            r.arrive(); r.send(.holdBegan(.press)); r.send(.holdBegan(.externalDrag))
-            r.send(.expiryFired(r.state.expirySerial),at:6)
-            check(r.state.visible,"held item cannot hide")
-            r.send(.holdEnded(.press)); check(r.state.visible,"drag still held")
-            r.send(.holdEnded(.externalDrag)); check(!r.state.visible,"overdue item expires on final release")
+        sequence("M38 revised ordinary press and menu do not pause expiry") { r in
+            r.arrive(); r.send(.holdBegan(.press))
+            r.send(.expiryFired(r.state.expirySerial),at:5)
+            check(!r.state.visible,"timely expiry hides while pressed")
+            var menu=Run(); menu.arrive(); menu.send(.holdBegan(.menu))
+            menu.send(.expiryFired(menu.state.expirySerial),at:5)
+            check(!menu.state.visible,"base menu has no expiry guard")
+            var drag=Run(); drag.arrive(); drag.send(.holdBegan(.press)); drag.send(.holdBegan(.externalDrag))
+            drag.send(.expiryFired(drag.state.expirySerial),at:6)
+            check(drag.state.visible,"active external drag pauses expiry")
+            drag.send(.holdEnded(.press)); drag.send(.holdEnded(.externalDrag))
+            check(!drag.state.visible,"external drag release applies elapsed deadline")
+            var move=Run(); move.arrive(); move.move(); move.send(.expiryFired(move.state.expirySerial),at:6)
+            check(move.state.visible,"Move pauses expiry"); move.finish()
+            check(!move.state.visible,"Move exit applies elapsed deadline")
+            var enlarged=Run(); enlarged.arrive(); let token=enlarged.state.expirySerial; enlarged.enlarge()
+            enlarged.send(.expiryFired(token),at:6)
+            check(enlarged.state.visible && enlarged.state.enlarged,"enlargement pauses expiry")
         }
         sequence("M39 first watcher does not retire neutral placement") { r in
             r.send(.settingsChanged(enabled:false,duration:5,hover:false)); r.move(.settings(1))
@@ -255,6 +267,42 @@ enum TrayStateMachineChecks {
                 check(M.watcherTransition(installed:folder,requested:folder) == .unchanged,"listing failure is not replacement")
             }
             check(r.state.move?.phase == .armed,"status-only failure keeps tile")
+        }
+        sequence("M41 first real path adoption preserves neutral placement") { r in
+            r.move(.settings(1))
+            let real=URL(fileURLWithPath:"/real"), alias=URL(fileURLWithPath:"/alias")
+            check(M.watcherTransition(installed:nil,requested:alias) == .install,"install through alias")
+            let adoption=M.watcherAdoption(previous:nil,resolved:real)
+            check(adoption.folder == real && adoption.folder != alias && !adoption.retiring,"first adoption reports real path without retirement")
+            check(M.watcherAdoption(previous:real,resolved:alias).retiring,"established folder replacement retires")
+            check(r.state.move?.phase == .armed,"neutral placement survives adoption")
+        }
+        sequence("M42 disable resets watermark for next folder") { r in
+            var watermark=ScreenshotTrayModel.Watermark(); var facts: [UUID:Int]=[:]
+            check(watermark.admit(birth:Date(timeIntervalSince1970:200),name:"A"),"A admitted")
+            M.resetWatcherEvidence(watermark:&watermark,dragFacts:&facts)
+            check(watermark.birth == nil && watermark.name.isEmpty,"disabled session watermark cleared")
+            check(watermark.admit(birth:Date(timeIntervalSince1970:100),name:"B"),"older qualifying B admitted in new session")
+            r.send(.holdBegan(.press)); r.send(.holdBegan(.fileGesture)); r.send(.watchingDisabled)
+            check(r.state.holds.isEmpty && !r.state.deferredLatest,"disable resets interaction authority")
+            r.move(.settings(1)); r.send(.watchingDisabled)
+            check(r.state.move?.phase == .armed,"repeated disabled sync preserves neutral placement")
+        }
+        sequence("M43 failed established listing retires capture but preserves tile") { r in
+            r.arrive(); r.send(.listingFailed)
+            check(r.state.displayed == nil && !r.state.visible,"ordinary capture retired even with no identity change")
+            r.move(.settings(1)); r.send(.listingFailed); r.send(.listingFailed)
+            check(r.state.move?.phase == .armed && r.state.displayed == nil,"neutral placement survives repeated failures")
+            var moving=Run(); moving.arrive(); moving.move(); moving.send(.listingFailed)
+            check(moving.state.displayed == nil && moving.state.move?.phase == .armed,"moving real item becomes neutral")
+        }
+        sequence("M44 disable discards external drag cleanup evidence") { r in
+            var watermark=ScreenshotTrayModel.Watermark(); var facts=[a:1]
+            r.arrive(); r.send(.holdBegan(.externalDrag))
+            M.resetWatcherEvidence(watermark:&watermark,dragFacts:&facts)
+            r.send(.watchingDisabled)
+            check(facts[a] == nil,"late drag completion has no evidence to arm cleanup")
+            check(r.state.holds.isEmpty && r.state.displayed == nil,"disabled session retires drag interaction and item")
         }
         sequence("S7 early expiry callback rearms remaining monotonic interval") { r in
             r.arrive(); let token=r.state.expirySerial

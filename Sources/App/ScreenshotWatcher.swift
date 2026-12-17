@@ -34,7 +34,7 @@ final class ScreenshotWatcher {
     var onImage: ((URL, Date, ScreenshotTrayModel.FileIdentity, CGImage) -> Void)?
     var onRecording: ((URL, Date, ScreenshotTrayModel.FileIdentity, CGImage) -> Void)?
     var onListing: ((URL, Bool) -> Void)?
-    var onFolderChange: ((URL) -> Void)?
+    var onFolderChange: ((URL, Bool) -> Void)?
     var onTick: (() -> Void)?
     init(folder: URL) { self.folder = folder }
     func start() {
@@ -49,7 +49,7 @@ final class ScreenshotWatcher {
                     if recording { self.onRecording?(url, identity.birth, identity, image) }
                     else { self.onImage?(url, identity.birth, identity, image) }
                 case let .listing(folder, ok): self.onListing?(folder, ok)
-                case let .folder(folder): self.onFolderChange?(folder)
+                case let .folder(folder, retiring): self.onFolderChange?(folder, retiring)
                 case .tick: self.onTick?()
                 }
             }
@@ -66,7 +66,7 @@ final class ScreenshotWatcher {
     private enum Event {
         case image(URL, ScreenshotTrayModel.FileIdentity, CGImage, Bool)
         case listing(URL, Bool)
-        case folder(URL)
+        case folder(URL, Bool)
         case tick
     }
     private final class Engine {
@@ -107,10 +107,10 @@ final class ScreenshotWatcher {
             let changed = ScreenshotTrayModel.folderChanged(previousPath: folder, path: resolved, previousIdentity: directoryIdentity, identity: opened?.identity)
             if changed {
                 source?.cancel(); source = nil; vnodeToken = UUID()
-                let retiringFolder = folder != nil
+                let adoption = ScreenshotTrayStateMachine.watcherAdoption(previous: folder, resolved: resolved)
                 folder = resolved; directoryIdentity = opened?.identity
                 hasBaseline = false; handled.removeAll(); clearPending()
-                if retiringFolder { emit(.folder(resolved)) }
+                emit(.folder(adoption.folder, adoption.retiring))
             }
             if source == nil, let opened { attach(opened: opened) }
             if changed || list || !hasBaseline || Date().timeIntervalSince(lastListing) >= 2 { reconcileListing() }

@@ -71,7 +71,7 @@ enum ScreenshotTrayStateMachine {
         case hoverEntered, hoverExited, hoverElapsed(UInt64)
         case showLatest, reloadCompleted(ItemID, UInt64, valid: Bool)
         case settingsChanged(enabled: Bool, duration: TimeInterval, hover: Bool)
-        case folderChanged, dismiss
+        case folderChanged, watchingDisabled, listingFailed, dismiss
         case validity(ItemID, Bool)
     }
     struct Event { let action: Action; let now: TimeInterval }
@@ -89,6 +89,13 @@ enum ScreenshotTrayStateMachine {
         if installed == requested { return .unchanged }
         if installed == nil { return .install }
         return requested == nil ? .retire : .replace
+    }
+    static func watcherAdoption(previous: URL?, resolved: URL) -> (folder: URL, retiring: Bool) {
+        (resolved, previous != nil)
+    }
+    static func resetWatcherEvidence<T>(watermark: inout ScreenshotTrayModel.Watermark, dragFacts: inout [UUID: T]) {
+        watermark = .init()
+        dragFacts.removeAll()
     }
     static func acceptsMoveDrag(pressed: Bool) -> Bool { pressed }
     static func placementChanged(previous: ScreenshotTrayModel.CustomLocations, current: ScreenshotTrayModel.CustomLocations) -> Bool {
@@ -266,7 +273,7 @@ enum ScreenshotTrayStateMachine {
         case let .expiryFired(token):
             if case let .running(live, deadline) = s.lifetime, live == token {
                 if deadline > now { effects.append(.startExpiry(token, deadline - now)) }
-                else if s.move == nil, s.holds.isEmpty { expire() }
+                else if s.move == nil, !s.enlarged, !s.holds.contains(.externalDrag) { expire() }
             }
         case .hoverEntered:
             s.pointerInside = true
@@ -302,6 +309,21 @@ enum ScreenshotTrayStateMachine {
                 retire()
             } else if changedDuration, s.move == nil, s.visible, !s.enlarged { startExpiry() }
             if !hover && s.enlarged { s.deferredShrink = true; flush() }
+        case .watchingDisabled:
+            s.holds.removeAll(); s.deferredLayout = false
+            s.deferredLatest = false; s.hoverRequested = false; s.deferredShrink = false
+            s.reloadSerial += 1; s.reloading = nil
+            // Placement with no watcher is allowed while disabled. Real captures
+            // and their gestures belong to the session being stopped.
+            if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
+            if s.displayed != nil { endMove(restore: false); retire() }
+        case .listingFailed:
+            if s.move != nil {
+                if let id = s.displayed?.id { effects.append(.retire(id)) }
+                s.displayed = nil; s.visible = false; cancelExpiry()
+                s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile)
+                if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
+            } else { retire() }
         case .folderChanged:
             s.deferredLatest = false; s.hoverRequested = false
             s.reloadSerial += 1; s.reloading = nil

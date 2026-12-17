@@ -198,8 +198,8 @@ final class ScreenshotTrayController {
     func stop() {
         dispatchPrecondition(condition:.onQueue(.main))
         send(.folderChanged)
-        generation=UUID(); cleanupLedger.cancelAll(); dragFacts.removeAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
-        watermark = .init()
+        generation=UUID(); cleanupLedger.cancelAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
+        Machine.resetWatcherEvidence(watermark:&watermark,dragFacts:&dragFacts)
     }
     func sync() {
         dispatchPrecondition(condition:.onQueue(.main))
@@ -207,7 +207,9 @@ final class ScreenshotTrayController {
         // Settings notification must not retire its neutral tile.
         guard Settings.screenshotTrayEnabled else {
             if Machine.watcherTransition(installed:watcher?.folder,requested:nil) == .retire { send(.folderChanged) }
-            panel.resetInteractions(); generation=UUID(); cancelStage()
+            send(.watchingDisabled)
+            panel.resetInteractions(); generation=UUID(); cancelStage(); cleanupLedger.cancelAll()
+            Machine.resetWatcherEvidence(watermark:&watermark,dragFacts:&dragFacts)
             watcher?.stop(); watcher=nil
             activeFolder=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
             return
@@ -261,10 +263,12 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
             self.arrived(url:url,date:date,identity:identity,image:image,isRecording:true)
         }
-        w.onFolderChange={ [weak self] folder in
+        w.onFolderChange={ [weak self] folder,retiring in
             guard let self, self.generation == token else { return }
             ScreenshotFolder.lastListingReadable=nil; self.activeFolder=folder
-            self.send(.folderChanged); self.panel.resetInteractions(); self.watermark.resetForFolderChange()
+            if retiring {
+                self.send(.folderChanged); self.panel.resetInteractions(); self.watermark.resetForFolderChange()
+            }
         }
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
@@ -274,7 +278,7 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if ok { self.validateItems() }
+            if ok { self.validateItems() } else { self.send(.listingFailed) }
         }
         watcher=w; w.start()
     }

@@ -521,7 +521,14 @@ build, signed install, permission change, or live-app test was performed in this
 | M35 | MAC-PENDING | Disable before delayed single click fires; no file opens. Disabled sync resets panel interactions and invalidates click generation. |
 | M36 | MAC-PENDING | Leave Cancel move menu open after releasing right button; common-mode idle timer cancels Move and menu at 15 seconds. Held physical mouse button postpones cancellation. |
 | M37 | MAC-PENDING | Enter Move while left button already down; inherited drag/up cannot move or commit; fresh down establishes anchors. |
-| M38 | MAC-PENDING | Hold press or external drag past deadline; tile stays held then expires on final release. Linux deadline/release sequence passes. |
+| M38 | MAC-PENDING | Ordinary press and open menu past deadline hide on time (base has no menu guard); Move, enlargement and active external drag pause expiry. Linux revised M38 passes. |
 | M39 | MAC-PENDING | Enable watcher during disabled neutral placement; first install and initial scan preserve placement. |
 | M40 | MAC-PENDING | Repeated unreadable listing updates status without cancelling neutral placement. |
 | S7 | MAC-PENDING | Relative controller lifetimes use systemUptime; early callback rearms remaining interval in Linux case. |
+
+| Case | Status | Required Mac check |
+|---|---|---|
+| M41 | MAC-PENDING | Enable through a symlink during neutral placement; adopted real path accepts listing and new captures without retiring tile. |
+| M42 | MAC-PENDING | Capture in A, disable, choose B, enable; qualifying older-birth arrival in B is admitted. Verify folder status and interactions reset. |
+| M43 | MAC-PENDING | Fail listing of established directory: ordinary capture retires even with indefinite duration; neutral placement remains. |
+| M44 | MAC-PENDING | Disable/re-enable during external copy drag of old unchanged capture with cleanup enabled; late completion cannot trash original. |
