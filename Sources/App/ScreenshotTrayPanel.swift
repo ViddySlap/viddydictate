@@ -17,14 +17,11 @@ final class ScreenshotTrayPanel: NSPanel {
     private var moving = false
     private var wiggleEpoch = 0
     private let moveMargin: CGFloat = 4
-    private var marginMonitor: Any?
-    private var marginGlobal: Any?
+    private let backing = TrayMoveBackingView(frame:.zero)
     // All placement and persistence use this unpadded tile rectangle.
     var tileFrame: NSRect { moving ? frame.insetBy(dx:moveMargin,dy:moveMargin) : frame }
-    private func updateMarginHitTesting() {
-        ignoresMouseEvents = moving && !canvas.movePressHeld && !tileFrame.contains(NSEvent.mouseLocation)
-    }
     private func layoutCanvas() {
+        canvas.stopWiggle()
         canvas.frame = NSRect(origin:.zero,size:frame.size).insetBy(dx:moving ? moveMargin : 0,dy:moving ? moveMargin : 0)
     }
     func setMoving(_ moving: Bool) {
@@ -34,18 +31,7 @@ final class ScreenshotTrayPanel: NSPanel {
         canvas.setMoving(moving)
         super.setFrame(moving ? tile.insetBy(dx:-moveMargin,dy:-moveMargin) : tile,display:true)
         layoutCanvas()
-        if let marginMonitor { NSEvent.removeMonitor(marginMonitor) }
-        if let marginGlobal { NSEvent.removeMonitor(marginGlobal) }
-        marginMonitor=nil; marginGlobal=nil
-        ignoresMouseEvents=false
-        if moving {
-            let mask: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseUp,.rightMouseUp,.otherMouseUp]
-            marginMonitor=NSEvent.addLocalMonitorForEvents(matching:mask) { [weak self] event in
-                self?.updateMarginHitTesting(); return event
-            }
-            marginGlobal=NSEvent.addGlobalMonitorForEvents(matching:mask) { [weak self] _ in self?.updateMarginHitTesting() }
-            updateMarginHitTesting()
-        }
+        backing.moveTarget = moving ? canvas : nil
         // A child must be detached, not just ordered out, before releasing it (S6).
         if let hint { removeChildWindow(hint); hint.orderOut(nil) }
         hint=nil
@@ -70,6 +56,7 @@ final class ScreenshotTrayPanel: NSPanel {
     }
     func stopWiggle() { wiggleEpoch += 1; canvas.stopWiggle() }
     override func setFrame(_ frameRect:NSRect,display flag:Bool) {
+        canvas.stopWiggle()
         super.setFrame(frameRect,display:flag); layoutCanvas(); positionHint()
     }
     override func setFrameOrigin(_ point:NSPoint) {
@@ -94,16 +81,12 @@ final class ScreenshotTrayPanel: NSPanel {
         super.init(contentRect:NSRect(x:0,y:0,width:72,height:72),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         isFloatingPanel=true; level = .floating; collectionBehavior=[.canJoinAllSpaces,.ignoresCycle]
         isOpaque=false; backgroundColor = .clear; hasShadow=true; hidesOnDeactivate=false
-        isMovableByWindowBackground=false; becomesKeyOnlyIfNeeded=true
+        isMovableByWindowBackground=false; becomesKeyOnlyIfNeeded=true; ignoresMouseEvents=false
         // Reuse the registered panel; the backing view only supplies transparent overflow.
-        let backing=NSView(frame:canvas.frame)
+        backing.frame=canvas.frame
         backing.wantsLayer=true; backing.layer?.masksToBounds=false
         backing.addSubview(canvas); contentView=backing
         CaptureExclusion.register(self)
-    }
-    deinit {
-        if let marginMonitor { NSEvent.removeMonitor(marginMonitor) }
-        if let marginGlobal { NSEvent.removeMonitor(marginGlobal) }
     }
     required init?(coder:NSCoder) { fatalError() }
     override var canBecomeKey: Bool { false }
@@ -119,6 +102,15 @@ final class ScreenshotTrayPanel: NSPanel {
     func startDragging(staged:URL,id:UUID,gestureID:UUID) -> Bool { canvas.startDragging(staged:staged,id:id,gestureID:gestureID) }
 }
 
+// During Move every point of the padded panel is a grab target, including the margin.
+private final class TrayMoveBackingView: NSView {
+    weak var moveTarget: NSView?
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let moveTarget, bounds.contains(convert(point,from:superview)) { return moveTarget }
+        return super.hitTest(point)
+    }
+}
+
 private final class TrayInteractiveView: NSView {
     var onAction: ((String,ScreenshotTrayModel.GestureTarget)->Void)?
     var onHover: ((Bool)->Void)?
@@ -131,11 +123,12 @@ private final class TrayInteractiveView: NSView {
     var externalDrag=false
     private var pressed=false
     private var moving=false
-    var movePressHeld: Bool { pressed }
+    private var wiggleGeometry: (layer: CALayer, anchor: CGPoint, position: CGPoint)?
     private var trackingMenu: NSMenu?
     private var moveOrigin=NSPoint.zero
     private var movePointer=NSPoint.zero
     func setMoving(_ value: Bool) {
+        stopWiggle()
         resetInteractions(); pressed=false; dragStarted=false; movePointer = .zero; moveOrigin = .zero; moving=value;
         if !value { trackingMenu?.cancelTracking() }; closeButton.isHidden=true
         wantsLayer=true
@@ -143,7 +136,6 @@ private final class TrayInteractiveView: NSView {
         layer?.borderWidth=value ? (reduceMotion ? 2 : 1) : 0
         layer?.borderColor=(reduceMotion ? NSColor.controlAccentColor : NSColor.labelColor).cgColor
         alphaValue=1
-        stopWiggle()
         needsDisplay=true; window?.invalidateCursorRects(for:self)
     }
     override func draw(_ dirtyRect:NSRect) {
@@ -153,7 +145,9 @@ private final class TrayInteractiveView: NSView {
     func startWiggle() {
         guard moving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
         guard let layer else { return }
-        // Preserve the tile's frame while moving its rotation anchor to the center.
+        stopWiggle()
+        // Restore AppKit's geometry before any subsequent view frame change.
+        wiggleGeometry=(layer,layer.anchorPoint,layer.position)
         CATransaction.begin(); CATransaction.setDisableActions(true)
         layer.anchorPoint=CGPoint(x:0.5,y:0.5)
         layer.position=CGPoint(x:frame.midX,y:frame.midY)
@@ -164,7 +158,15 @@ private final class TrayInteractiveView: NSView {
         turn.repeatCount = .infinity
         layer.add(turn,forKey:"moveTurn")
     }
-    func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn") }
+    func stopWiggle() {
+        guard let saved=wiggleGeometry else { return }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        saved.layer.removeAnimation(forKey:"moveTurn")
+        saved.layer.anchorPoint=saved.anchor
+        saved.layer.position=saved.position
+        CATransaction.commit()
+        wiggleGeometry=nil
+    }
 
     override func resetCursorRects() { if moving { addCursorRect(bounds,cursor:pressed ? .closedHand : .openHand) } }
     override func mouseMoved(with event:NSEvent) { if moving { onMoveActivity?(false) } }

@@ -561,5 +561,10 @@ The existing CaptureExclusion-registered tray panel owns the transparent backing
 no new capture surface or registration site is introduced (F4 stays at ten sites, 21 inventory rows).
 MAC-PENDING: menu/Settings/empty Custom entry; centered ±2.5° repeating rotation; first press
 and cancellation before deferred startup; Reduce Motion 2 pt accent border; image/recording/neutral
-tile unclipped inside 4 pt margin; underlying-window clicks in margin; cross-display drop and
-saved u/v unchanged. Verify normal hover resize and capture exclusion on macOS 26/27.
+tile unclipped inside 4 pt margin; immediate re-entry and grabs anywhere in the padded panel,
+including every margin edge/corner (no click-through); cross-display drop and saved u/v unchanged.
+Round 23: seed a noncentral canvas layer anchor; after first press and every Move exit, verify
+the press restores the pre-wiggle padded geometry, and exit restores anchorPoint, position,
+transform and frame to their pre-Move values (accounting for an
+intentional committed panel translation). Verify normal hover resize and capture exclusion on
+macOS 26/27.
