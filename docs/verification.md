@@ -511,3 +511,17 @@ build, signed install, permission change, or live-app test was performed in this
 | Swift 6.4.2 `swiftc -parse` on all seven touched Swift files | 0 | State machine, controller, panel, tray model, SettingsWindow, both tray check files. |
 | Same parse with `-D SELFTEST` | 0 | Same seven files. |
 | `git diff --check` | 0 | No whitespace errors. |
+
+
+| Repair round 5 case | Status | Mac verification required |
+| --- | --- | --- |
+| M32 | MAC-PENDING | With watcher on A choose B in Settings; Open folder and arrivals use B; choosing B again retains watcher. Linux installed-folder transition case passes. |
+| M33 | MAC-PENDING | Place during unfinished staging cancels copy and enters Move; active external drag blocks entry. |
+| M34 | MAC-PENDING | Enlarged stationary preview survives unrelated keyboard Settings changes; changed saved position relayouts. |
+| M35 | MAC-PENDING | Disable before delayed single click fires; no file opens. Disabled sync resets panel interactions and invalidates click generation. |
+| M36 | MAC-PENDING | Leave Cancel move menu open after releasing right button; common-mode idle timer cancels Move and menu at 15 seconds. Held physical mouse button postpones cancellation. |
+| M37 | MAC-PENDING | Enter Move while left button already down; inherited drag/up cannot move or commit; fresh down establishes anchors. |
+| M38 | MAC-PENDING | Hold press or external drag past deadline; tile stays held then expires on final release. Linux deadline/release sequence passes. |
+| M39 | MAC-PENDING | Enable watcher during disabled neutral placement; first install and initial scan preserve placement. |
+| M40 | MAC-PENDING | Repeated unreadable listing updates status without cancelling neutral placement. |
+| S7 | MAC-PENDING | Relative controller lifetimes use systemUptime; early callback rearms remaining interval in Linux case. |

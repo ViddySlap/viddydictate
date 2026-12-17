@@ -84,10 +84,12 @@ private final class TrayInteractiveView: NSView {
     var externalDrag=false
     private var pressed=false
     private var moving=false
+    private var trackingMenu: NSMenu?
     private var moveOrigin=NSPoint.zero
     private var movePointer=NSPoint.zero
     func setMoving(_ value: Bool) {
-        resetInteractions(); pressed=false; moving=value; closeButton.isHidden=true
+        resetInteractions(); pressed=false; dragStarted=false; movePointer = .zero; moveOrigin = .zero; moving=value;
+        if !value { trackingMenu?.cancelTracking() }; closeButton.isHidden=true
         wantsLayer=true; layer?.borderWidth=value ? 1 : 0; layer?.borderColor=NSColor.labelColor.cgColor
         stopWiggle()
         needsDisplay=true; window?.invalidateCursorRects(for:self)
@@ -183,6 +185,7 @@ private final class TrayInteractiveView: NSView {
     }
     override func mouseDragged(with event:NSEvent) {
         if moving {
+            guard ScreenshotTrayStateMachine.acceptsMoveDrag(pressed:pressed) else { return }
             let p=NSEvent.mouseLocation, dx=p.x-movePointer.x, dy=p.y-movePointer.y
             if hypot(dx,dy)>4 { dragStarted=true }
             if dragStarted { window?.setFrameOrigin(NSPoint(x:moveOrigin.x+dx,y:moveOrigin.y+dy)) }
@@ -197,7 +200,7 @@ private final class TrayInteractiveView: NSView {
     }
     override func mouseUp(with event:NSEvent) {
         defer { pressed=false; onHoldChanged?(.press,false) }
-        if moving { pressed=false; window?.invalidateCursorRects(for:self); NSCursor.openHand.set(); onMoveActivity?(false); if dragStarted { onMoveDrop?() }; return }
+        if moving { guard pressed else { return }; pressed=false; window?.invalidateCursorRects(for:self); NSCursor.openHand.set(); onMoveActivity?(false); if dragStarted { onMoveDrop?() }; return }
         defer { invalidateGesture() }
         guard downGeneration==generation,let downTarget,!dragStarted else{return}
         let serial=clickSerial, epoch=downGeneration
@@ -238,6 +241,8 @@ private final class TrayInteractiveView: NSView {
         entry("Tray settings…","settings",menu)
         let dismiss=NSMenuItem(title:"Dismiss",action:#selector(contextAction(_:)),keyEquivalent:""); dismiss.target=self; dismiss.representedObject=TrayMenuAction(action:"dismiss",target:target,generation:generation); menu.addItem(dismiss)
         }
+        trackingMenu=menu
+        defer { trackingMenu=nil }
         menu.popUp(positioning:nil,at:event.locationInWindow,in:self)
         for row in menu.items { row.representedObject=nil }
     }
@@ -251,8 +256,8 @@ private final class TrayInteractiveView: NSView {
         guard ScreenshotTrayModel.gestureIsCurrent(itemID:target?.id,expectedID:id,gestureID:stageGestureID(for:id),expectedGestureID:gestureID), let event=dragEvent else{ return false }
         let dragItem=NSDraggingItem(pasteboardWriter:staged as NSURL); dragItem.setDraggingFrame(bounds,contents:imageView.image)
         let started=Date()
-        externalDrag=true
-        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.externalDrag=false; self?.pressed=false; self?.onDragEnded?($0,$1,$2,$3); self?.onHoldChanged?(.press,false); self?.onHoldChanged?(.fileGesture,false) })); invalidateGesture()
+        externalDrag=true; onHoldChanged?(.externalDrag,true)
+        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.externalDrag=false; self?.onHoldChanged?(.externalDrag,false); self?.pressed=false; self?.onDragEnded?($0,$1,$2,$3); self?.onHoldChanged?(.press,false); self?.onHoldChanged?(.fileGesture,false) })); invalidateGesture()
         return true
     }
 }

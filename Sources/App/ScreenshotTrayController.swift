@@ -47,7 +47,7 @@ final class ScreenshotTrayController {
         }
     }
     var watchedFolder: URL? { activeFolder }
-    private var configuredFolder = ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
+    private var lastCustomLocations = Settings.screenshotTrayCustomLocations
     private var lastCorner = Settings.screenshotTrayCorner
     private var escapeMonitor: Any?
     private var globalEscapeMonitor: Any?
@@ -115,7 +115,7 @@ final class ScreenshotTrayController {
     }
     private func send(_ action: Machine.Action) {
         dispatchPrecondition(condition:.onQueue(.main))
-        events.append(.init(action:action,now:Date.timeIntervalSinceReferenceDate))
+        events.append(.init(action:action,now:ProcessInfo.processInfo.systemUptime))
         guard !processingEvents else { return }
         processingEvents=true
         defer { processingEvents=false }
@@ -188,7 +188,9 @@ final class ScreenshotTrayController {
         case let .reload(id,token): reload(id:id,token:token)
         case let .armIdle(token,seconds):
             moveTimer?.invalidate()
-            moveTimer=Timer.scheduledTimer(withTimeInterval:seconds,repeats:false) { [weak self] _ in self?.send(.idleFired(token)) }
+            let timer=Timer(timeInterval:seconds,repeats:false) { [weak self] _ in self?.send(.idleFired(token,buttonsHeld:NSEvent.pressedMouseButtons != 0)) }
+            moveTimer=timer
+            RunLoop.main.add(timer,forMode:.common)
         }
     }
     func start() { sync() }
@@ -204,16 +206,19 @@ final class ScreenshotTrayController {
         // Disabled placement is independent of watcher service state. A false-to-false
         // Settings notification must not retire its neutral tile.
         guard Settings.screenshotTrayEnabled else {
+            if Machine.watcherTransition(installed:watcher?.folder,requested:nil) == .retire { send(.folderChanged) }
+            panel.resetInteractions(); generation=UUID(); cancelStage()
             watcher?.stop(); watcher=nil
             activeFolder=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath)
             return
         }
         guard let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) else {
             ScreenshotFolder.lastListingReadable=false
-            stop(); activeFolder=nil; configuredFolder=nil; onFolderStatus?(false)
+            if watcher != nil { stop() }
+            activeFolder=nil; onFolderStatus?(false)
             return
         }
-        if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
+        if Machine.watcherTransition(installed:watcher?.folder,requested:resolved) != .unchanged { installWatcher(at:resolved) }
     }
     func showLatest() { validateItems(); send(.showLatest) }
     private func reload(id:UUID,token:UInt64) {
@@ -244,7 +249,8 @@ final class ScreenshotTrayController {
         NSWorkspace.shared.open(folder)
     }
     private func installWatcher(at url:URL) {
-        stop(); configuredFolder=url
+        if Machine.watcherTransition(installed:watcher?.folder,requested:url) == .replace { stop() }
+        generation=UUID()
         ScreenshotFolder.lastListingReadable=nil; activeFolder=url
         let token=generation, w=ScreenshotWatcher(folder:url)
         w.onImage={ [weak self] url,date,identity,image in
@@ -268,21 +274,22 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if !ok { self.send(.folderChanged) } else { self.validateItems() }
+            if ok { self.validateItems() }
         }
         watcher=w; w.start()
     }
     private func settingsChanged() {
-        let folderChanged=configuredFolder != ScreenshotFolder.resolve(custom:Settings.screenshotTrayFolderPath)
-        // Retire old-folder content before installing its replacement watcher (S4).
-        if folderChanged { send(.folderChanged); configuredFolder=ScreenshotFolder.resolve(custom:Settings.screenshotTrayFolderPath) }
         if lastCorner != Settings.screenshotTrayCorner {
             placementFailure=false; send(.positionChanged(custom:resolvedCustomScreen())); lastCorner=Settings.screenshotTrayCorner
         }
         send(.settingsChanged(enabled:Settings.screenshotTrayEnabled,duration:TimeInterval(Settings.screenshotTrayDurationSeconds),hover:Settings.screenshotTrayHoverEnlarge))
         if !Settings.screenshotTrayCleanup || !Settings.screenshotTrayEnabled { cleanupLedger.cancelAll() }
         sync()
-        send(.placementChanged(custom:resolvedCustomScreen()))
+        let locations=Settings.screenshotTrayCustomLocations
+        if Machine.placementChanged(previous:lastCustomLocations,current:locations) {
+            lastCustomLocations=locations
+            send(.placementChanged(custom:resolvedCustomScreen()))
+        }
         updatePlacementStatus()
     }
     private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage,isRecording:Bool) {
@@ -317,7 +324,7 @@ final class ScreenshotTrayController {
     private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return availableScreens().first(where:{$0.frame.contains(p)}) ?? mainScreen() }
     private func perform(_ action:String,target item:ScreenshotTrayModel.GestureTarget) {
         dispatchPrecondition(condition:.onQueue(.main))
-        guard machine.move == nil else { return }
+        guard machine.enabled, machine.move == nil else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
         guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; return }

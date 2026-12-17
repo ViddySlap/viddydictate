@@ -5,7 +5,7 @@ import Foundation
 enum ScreenshotTrayStateMachine {
     typealias ItemID = UUID
     typealias ScreenID = UInt32
-    enum Hold: Hashable { case press, menu, closeButton, fileGesture
+    enum Hold: Hashable { case press, menu, closeButton, fileGesture, externalDrag
         case otherButton(Int) }
     enum MovePhase: Equatable { case entering, armed, dragging, ending }
     enum Origin: Equatable { case thumbnail, settings(ScreenID?) }
@@ -66,7 +66,7 @@ enum ScreenshotTrayStateMachine {
         case layoutRequested
         case moveRequested(Origin), moveReady, moveDragged, moveCancelled(restore: Bool)
         case moveDropped(ok: Bool), moveEnded(pointerInside: Bool)
-        case pointerActivity, idleFired(UInt64)
+        case pointerActivity, idleFired(UInt64, buttonsHeld: Bool = false)
         case expiryFired(UInt64)
         case hoverEntered, hoverExited, hoverElapsed(UInt64)
         case showLatest, reloadCompleted(ItemID, UInt64, valid: Bool)
@@ -82,6 +82,17 @@ enum ScreenshotTrayStateMachine {
         case commitCustom, postStatus(String), invalidateWork
         case resumeHover(UInt64, TimeInterval), reload(ItemID, UInt64)
         case armIdle(UInt64, TimeInterval)
+    }
+
+    enum WatcherTransition: Equatable { case unchanged, install, replace, retire }
+    static func watcherTransition(installed: URL?, requested: URL?) -> WatcherTransition {
+        if installed == requested { return .unchanged }
+        if installed == nil { return .install }
+        return requested == nil ? .retire : .replace
+    }
+    static func acceptsMoveDrag(pressed: Bool) -> Bool { pressed }
+    static func placementChanged(previous: ScreenshotTrayModel.CustomLocations, current: ScreenshotTrayModel.CustomLocations) -> Bool {
+        previous.lastDisplay != current.lastDisplay || previous.lastDisplay.flatMap { previous.displays[$0] } != current.lastDisplay.flatMap { current.displays[$0] }
     }
 
     static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
@@ -216,7 +227,7 @@ enum ScreenshotTrayStateMachine {
         case .layoutRequested:
             s.deferredLayout = true; flush()
         case let .moveRequested(origin):
-            guard s.move == nil, !s.screens.isEmpty, !s.holds.contains(.fileGesture) else { break }
+            guard s.move == nil, !s.screens.isEmpty, !s.holds.contains(.externalDrag) else { break }
             s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin)
             s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
             s.hoverRequested = false; s.hoverSuppressed = true
@@ -248,13 +259,15 @@ enum ScreenshotTrayStateMachine {
             }
         case .pointerActivity:
             if s.move != nil { armIdle() }
-        case let .idleFired(token):
+        case let .idleFired(token, buttonsHeld):
             if s.move != nil && token == s.idleSerial {
-                if s.holds.isEmpty { endMove(restore: true) } else { armIdle() }
+                if !buttonsHeld && s.holds.isDisjoint(with: [.press, .closeButton]) && !s.holds.contains(where: { if case .otherButton = $0 { return true }; return false }) { endMove(restore: true) } else { armIdle() }
             }
         case let .expiryFired(token):
-            if case let .running(live, deadline) = s.lifetime, live == token, deadline <= now,
-               s.move == nil, s.holds.isEmpty { expire() }
+            if case let .running(live, deadline) = s.lifetime, live == token {
+                if deadline > now { effects.append(.startExpiry(token, deadline - now)) }
+                else if s.move == nil, s.holds.isEmpty { expire() }
+            }
         case .hoverEntered:
             s.pointerInside = true
             if s.move != nil { armIdle() } else { requestHover() }

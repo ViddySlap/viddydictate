@@ -202,6 +202,66 @@ enum TrayStateMachineChecks {
             let tinyHint=ScreenshotTrayModel.moveHintFrame(tray:.init(x:0,y:0,width:72,height:36),visible:.init(x:0,y:0,width:36,height:18))
             check(tinyHint.width == 36 && tinyHint.height == 18 && tinyHint.x == 0 && tinyHint.y == 0,"hint fits tiny screen")
         }
+        sequence("M32 watcher installed-folder authority") { _ in
+            let a=URL(fileURLWithPath:"/A"), b=URL(fileURLWithPath:"/B")
+            check(M.watcherTransition(installed:a,requested:b) == .replace,"A to B replaces")
+            check(M.watcherTransition(installed:a,requested:a) == .unchanged,"A to A retains")
+            check(M.watcherTransition(installed:nil,requested:a) == .install,"first install does not retire")
+        }
+        sequence("M33 Place cancels unfinished staging") { r in
+            r.arrive(); r.send(.holdBegan(.fileGesture)); r.send(.moveRequested(.settings(1)))
+            check(r.effects.contains(.invalidateWork) && r.state.move != nil,"staging is cancellable")
+            r.finish(); r.send(.holdBegan(.externalDrag)); r.send(.moveRequested(.thumbnail))
+            check(r.state.move == nil,"external drag must finish")
+        }
+        sequence("M34 unchanged custom preference preserves enlargement") { r in
+            r.arrive(); r.enlarge(); let locations=ScreenshotTrayModel.CustomLocations()
+            if M.placementChanged(previous:locations,current:locations) { r.send(.placementChanged(custom:nil)) }
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true))
+            check(r.state.enlarged && r.state.lifetime == .paused,"unrelated settings preserve hover")
+            let id=UUID(); let changed=ScreenshotTrayModel.CustomLocations(displays:[id:.init(u:0.2,v:0.4)],lastDisplay:id)
+            check(M.placementChanged(previous:locations,current:changed),"actual coordinates change detected")
+        }
+        sequence("M35 disable retires display") { r in
+            r.arrive(); r.send(.settingsChanged(enabled:false,duration:5,hover:true))
+            check(!r.state.visible && r.state.displayed == nil,"disable retires; delayed-click reset MAC-PENDING")
+        }
+        sequence("M36 menu without held button permits idle cancel") { r in
+            r.move(); r.send(.holdBegan(.menu)); r.send(.idleFired(r.state.idleSerial,buttonsHeld:true),at:16)
+            check(r.state.move?.phase == .armed,"physical button protects menu")
+            r.send(.idleFired(r.state.idleSerial),at:32)
+            check(r.state.move?.phase == .ending && r.effects.contains(.endMove),"open menu alone cannot prevent idle cancel")
+        }
+        sequence("M37 Move needs fresh mouse down") { _ in
+            check(!M.acceptsMoveDrag(pressed:false),"entry reset ignores inherited drag")
+            check(M.acceptsMoveDrag(pressed:true),"fresh down accepts drag")
+        }
+        sequence("M38 expiry deferred until press and external drag release") { r in
+            r.arrive(); r.send(.holdBegan(.press)); r.send(.holdBegan(.externalDrag))
+            r.send(.expiryFired(r.state.expirySerial),at:6)
+            check(r.state.visible,"held item cannot hide")
+            r.send(.holdEnded(.press)); check(r.state.visible,"drag still held")
+            r.send(.holdEnded(.externalDrag)); check(!r.state.visible,"overdue item expires on final release")
+        }
+        sequence("M39 first watcher does not retire neutral placement") { r in
+            r.send(.settingsChanged(enabled:false,duration:5,hover:false)); r.move(.settings(1))
+            r.send(.settingsChanged(enabled:true,duration:5,hover:false))
+            check(M.watcherTransition(installed:nil,requested:URL(fileURLWithPath:"/A")) == .install && r.state.move?.phase == .armed,"first watcher keeps placement")
+            check(M.watcherTransition(installed:URL(fileURLWithPath:"/A"),requested:nil) == .retire,"disable retires installed folder")
+        }
+        sequence("M40 repeated unreadable listing retains placement") { r in
+            r.move(.settings(1)); let folder=URL(fileURLWithPath:"/A")
+            for _ in 0..<3 {
+                check(M.watcherTransition(installed:folder,requested:folder) == .unchanged,"listing failure is not replacement")
+            }
+            check(r.state.move?.phase == .armed,"status-only failure keeps tile")
+        }
+        sequence("S7 early expiry callback rearms remaining monotonic interval") { r in
+            r.arrive(); let token=r.state.expirySerial
+            r.send(.expiryFired(token),at:3)
+            check(r.effects.contains(.startExpiry(token,2)) && r.state.visible,"early callback rearms")
+            r.send(.expiryFired(token),at:5); check(!r.state.visible,"deadline expires")
+        }
         sequence("S4 folder retirement suppresses pending restore") { r in
             r.arrive(); r.move(); r.arrive(b); r.send(.showLatest); r.send(.folderChanged); r.send(.moveEnded(pointerInside:false))
             check(r.state.pending == nil && r.state.displayed == nil && !r.state.deferredLatest,"folder exit never restores old folder")

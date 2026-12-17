@@ -107,9 +107,10 @@ final class ScreenshotWatcher {
             let changed = ScreenshotTrayModel.folderChanged(previousPath: folder, path: resolved, previousIdentity: directoryIdentity, identity: opened?.identity)
             if changed {
                 source?.cancel(); source = nil; vnodeToken = UUID()
+                let retiringFolder = folder != nil
                 folder = resolved; directoryIdentity = opened?.identity
                 hasBaseline = false; handled.removeAll(); clearPending()
-                emit(.folder(resolved))
+                if retiringFolder { emit(.folder(resolved)) }
             }
             if source == nil, let opened { attach(opened: opened) }
             if changed || list || !hasBaseline || Date().timeIntervalSince(lastListing) >= 2 { reconcileListing() }
