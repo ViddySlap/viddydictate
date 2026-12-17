@@ -159,19 +159,8 @@ final class ScreenshotTrayController {
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
             panel.setMoving(false); panel.orderOut(nil)
-            let observations=validateItems()
-            // Validity events are queued while applying effects. Preview their exact
-            // reducer decision using those same observations, without reopening files.
-            let exit=Machine.moveExitPreview(machine, observations:observations, now:ProcessInfo.processInfo.systemUptime)
-            let restoredItem=exit.displayed.flatMap { record in
-                exit.rendered == record.id ? items[record.id].map { (record,$0) } : nil
-            }
-            let restored=restoredItem.flatMap { record,item -> NSRect? in
-                guard Settings.screenshotTrayEnabled else { return nil }
-                let id=resolvedCustomScreen() ?? record.screen ?? machine.main
-                return availableScreens().first(where:{ screenID($0)==id }).flatMap { frame(item,on:$0,enlarged:false) }
-            }
-            send(.moveEnded(pointerInside:restored?.contains(NSEvent.mouseLocation) == true))
+            validateItems()
+            send(.moveEnded)
             updatePlacementStatus()
         case .startWiggle: panel.startWiggle()
         case .stopWiggle: panel.stopWiggle()
@@ -310,14 +299,13 @@ final class ScreenshotTrayController {
     }
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
-    @discardableResult private func validateItems() -> [UUID: Bool] {
+    private func validateItems() {
         let observations=Machine.observeValidity(machine) { id in
             items[id].map { valid($0) } ?? false
         }
         for id in [machine.displayed?.id,machine.pending?.id].compactMap({ $0 }) {
             if let result=observations[id] { send(.validity(id,result)) }
         }
-        return observations
     }
     private func retireCurrent() { send(.dismiss) }
     private func frame(_ item:LiveItem,on screen:NSScreen,enlarged:Bool) -> NSRect? {

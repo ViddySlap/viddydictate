@@ -40,7 +40,7 @@ enum TrayStateMachineChecks {
         }
         mutating func arrive(_ id: UUID = a, screen: UInt32? = 1) { send(.arrival(.init(id: id, screen: screen))) }
         mutating func move(_ origin: M.Origin = .thumbnail) { send(.moveRequested(origin)); send(.moveReady) }
-        mutating func finish(_ restore: Bool = true, inside: Bool = false) { send(.moveCancelled(restore: restore)); send(.moveEnded(pointerInside: inside)) }
+        mutating func finish(_ restore: Bool = true) { send(.moveCancelled(restore: restore)); send(.moveEnded) }
         mutating func enlarge() { send(.hoverEntered); send(.hoverElapsed(state.hoverSerial)) }
     }
     static func run() {
@@ -70,7 +70,7 @@ enum TrayStateMachineChecks {
         }
         sequence("M6 failure status and topology") { r in
             r.arrive(); r.move(); r.send(.moveDropped(ok:false)); check(r.effects.contains(.postStatus("Couldn't remember that spot.")), "failure emitted")
-            r.send(.moveEnded(pointerInside:false)); r.send(.displaysChanged([1],main:1,custom:1))
+            r.send(.moveEnded); r.send(.displaysChanged([1],main:1,custom:1))
             check(r.state.presentationScreen == 1, "fallback still resolves after failure")
         }
         sequence("M7 settings navigation action leaves lifetime") { r in
@@ -88,9 +88,9 @@ enum TrayStateMachineChecks {
             r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.displaysChanged([1,2],main:1,custom:nil))
             r.send(.showLatest); check(r.state.displayed?.screen == 1, "hidden fallback authority retained")
         }
-        sequence("M10 paused lifetime starts on exit") { r in
+        sequence("M10 forced shrink resolves lifetime at Move entry") { r in
             r.arrive(); r.enlarge(); r.move(); r.now=6; r.finish()
-            if case let .running(_, deadline)=r.state.lifetime { check(deadline == 11, "paused lifetime starts full on exit") } else { check(false,"running on exit") }
+            check(!r.state.visible && r.state.lifetime == .none, "entry deadline elapsed during Move; exit expires")
         }
         sequence("M11 enlarged orphan recovers after menu") { r in
             r.arrive(screen:2); r.enlarge(); r.send(.holdBegan(.menu)); r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.holdEnded(.menu))
@@ -104,8 +104,9 @@ enum TrayStateMachineChecks {
             r.arrive(); r.move(); r.send(.holdBegan(.press)); r.send(.holdEnded(.press))
             check(r.state.move?.phase == .armed && r.state.holds.isEmpty,"click remains armed; shell refreshes hand cursor")
         }
-        sequence("M14 outside cancellation permits first hover entry") { r in
-            r.arrive(); r.move(); r.finish(inside:false); r.enlarge(); check(r.state.enlarged,"first entry enlarges")
+        sequence("M14 outside cancellation requires leave before hover entry") { r in
+            r.arrive(); r.move(); r.finish(); r.enlarge(); check(!r.state.enlarged,"entry alone stays suppressed")
+            r.send(.hoverExited); r.enlarge(); check(r.state.enlarged,"leave and reentry enlarges")
         }
         sequence("M15 deleted moving file becomes neutral") { r in
             r.arrive(); r.move(); r.send(.validity(a,false)); check(r.effects.contains(.showTile),"missing moving image neutralized")
@@ -120,7 +121,7 @@ enum TrayStateMachineChecks {
             r.send(.holdEnded(.closeButton)); check(r.effects.contains(.present(a,1)),"tracking release flushes")
         }
         sequence("M18 move pending zero-screen reconnect") { r in
-            r.state.duration=0; r.arrive(); r.move(); r.arrive(b); r.send(.displaysChanged([],main:nil,custom:nil)); r.send(.moveEnded(pointerInside:false))
+            r.state.duration=0; r.arrive(); r.move(); r.arrive(b); r.send(.displaysChanged([],main:nil,custom:nil)); r.send(.moveEnded)
             check(r.state.displayed?.id == b && r.state.visible && r.state.rendered == nil,"pending visibility intent retained")
             r.send(.displaysChanged([1],main:1,custom:nil)); check(r.state.rendered == b,"reconnect presents newest")
         }
@@ -134,7 +135,7 @@ enum TrayStateMachineChecks {
             r.send(.holdEnded(.press)); check(r.state.rendered == a && r.state.presentationScreen == 2,"release resolves latest layout")
         }
         sequence("M21 disable never restores deferred latest") { r in
-            r.arrive(); r.move(); r.send(.showLatest); r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.send(.moveEnded(pointerInside:false))
+            r.arrive(); r.move(); r.send(.showLatest); r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.send(.moveEnded)
             check(r.state.rendered == nil && !r.state.deferredLatest && r.state.displayed == nil,"disable retires without restore")
         }
         sequence("M22 enlarged last-screen removal consumes lifetime") { r in
@@ -344,7 +345,7 @@ enum TrayStateMachineChecks {
                     }
                     r.send(.validity(a,true)); r.send(.validity(b,true))
                     check(r.state.displayed?.valid == true && r.state.pending?.valid == true, "successful checks restore validity")
-                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded(pointerInside:false))
+                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded)
                     check(r.state.displayed?.id == b && r.state.rendered == b, "recovered newest B promotes on drop")
                     check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "recovered B receives full lifetime")
                 }
@@ -359,7 +360,7 @@ enum TrayStateMachineChecks {
                         if listingFailure { r.send(.listingFailed) }
                         r.send(.validity(a,aValid)); r.send(.validity(b,false))
                     }
-                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded(pointerInside:false))
+                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded)
                     check(r.effects.contains(.retire(b)), "unreadable B retired at exit")
                     check(r.state.pending == nil && r.state.displayed?.id == (aValid ? a : nil), "exit restores only valid A or removes tile")
                     if aValid { check(r.state.lifetime == lifetime, "surviving A keeps original deadline") }
@@ -374,7 +375,7 @@ enum TrayStateMachineChecks {
             r.send(.validity(b,false)); r.send(.validity(b,false))
             check(r.state.pending?.id == b, "changed identity remains unverified during Move")
             r.send(.moveDropped(ok:true)); r.send(.validity(a,true)); r.send(.validity(b,false))
-            r.send(.moveEnded(pointerInside:false))
+            r.send(.moveEnded)
             check(r.effects.contains(.retire(b)) && r.state.displayed?.id == a && r.state.lifetime == lifetime, "replacement cannot promote; original A resumes")
         }
         sequence("M49 reload success supersedes watcher failure") { r in
@@ -412,7 +413,7 @@ enum TrayStateMachineChecks {
             r.send(.expiryFired(token),at:5); check(!r.state.visible,"deadline expires")
         }
         sequence("S4 folder retirement suppresses pending restore") { r in
-            r.arrive(); r.move(); r.arrive(b); r.send(.showLatest); r.send(.folderChanged); r.send(.moveEnded(pointerInside:false))
+            r.arrive(); r.move(); r.arrive(b); r.send(.showLatest); r.send(.folderChanged); r.send(.moveEnded)
             check(r.state.pending == nil && r.state.displayed == nil && !r.state.deferredLatest,"folder exit never restores old folder")
         }
         sequence("reload token invalidated by move entry") { r in
@@ -446,25 +447,42 @@ enum TrayStateMachineChecks {
             for first in [false, true] {
                 r = Run(duration: 0); r.arrive(); r.move(); r.arrive(b, screen: 2)
                 r.send(.moveCancelled(restore: true))
-                // A second filesystem result would contradict the first. Only the
-                // recorded first result is supplied to both frame and adoption.
-                let identityResults = [first, !first]
                 var reads = 0
                 let observations = M.observeValidity(r.state) { id in
                     guard id == b else { return true }
                     defer { reads += 1 }
-                    return identityResults[reads]
+                    return reads == 0 ? first : !first
                 }
-                let frameDecision = M.moveExitPreview(r.state, observations: observations, now: r.now)
                 r.send(.validity(a, observations[a]!)); r.send(.validity(b, observations[b]!))
-                r.send(.moveEnded(pointerInside: false))
+                r.send(.moveEnded)
                 let expected = first ? b : a
-                check(frameDecision.rendered == expected && r.state.rendered == expected,
+                check(r.state.rendered == expected,
                       "M51 conflicting later read cannot change frame or adopted item")
-                check(frameDecision.renderedScreen == r.state.renderedScreen,
-                      "M51 restoration geometry uses adopted item's screen")
                 check(r.effects.contains(.present(expected, first ? 2 : 1)), "M51 effect agrees with frame")
                 check(reads == 1, "M51 conflicting second identity result is never read")
+            }
+        }
+        sequence("M52 drop with deferred press release keeps stationary hover suppressed") { r in
+            r.arrive(); r.enlarge(); r.move()
+            r.send(.hoverEntered); check(!r.state.hoverRequested && !r.state.enlarged, "Move ignores hover entry")
+            r.send(.holdBegan(.press)); r.send(.moveDropped(ok:true)); r.send(.moveEnded)
+            check(r.state.rendered == nil, "deferred press blocks restoration")
+            r.send(.holdEnded(.press)); r.enlarge()
+            check(r.state.rendered == a && !r.state.enlarged && r.state.hoverSuppressed, "still pointer cannot enlarge restored drop")
+            r.send(.hoverExited); r.enlarge(); check(r.state.enlarged, "leave/reenter restores hover")
+        }
+        sequence("M53 Esc held press consumes only entry lifetime") { r in
+            for release in [3.0, 8.0] {
+                r = Run(); r.arrive(); r.enlarge(); r.now=1; r.move()
+                let lifetime=r.state.lifetime
+                check(!r.state.enlarged && lifetime != .paused, "Move entry resolves enlarged pause")
+                r.send(.holdBegan(.press)); r.finish()
+                r.send(.holdEnded(.press),at:release)
+                if release < 6 {
+                    check(r.state.lifetime == lifetime && r.state.visible, "unelapsed release retains deadline, never full duration")
+                    r.send(.expiryFired(r.state.expirySerial),at:6)
+                }
+                check(!r.state.visible && r.state.lifetime == .none, "elapsed entry lifetime expires without renewal")
             }
         }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
@@ -487,7 +505,7 @@ enum TrayStateMachineChecks {
             check(presentations == 1 && r.state.rendered == a, "S9 recovery emits one presentation")
         }
         // Exhaust every sequence of length 0...4, from empty and visible initial states.
-        let alphabet: [M.Action] = [.arrival(.init(id:b,screen:2)),.holdBegan(.press),.holdEnded(.press),.displaysChanged([],main:nil,custom:nil),.displaysChanged([1],main:1,custom:nil),.moveRequested(.thumbnail),.moveReady,.moveCancelled(restore:true),.moveEnded(pointerInside:false),.hoverEntered,.hoverExited,.settingsChanged(enabled:false,duration:5,hover:true)]
+        let alphabet: [M.Action] = [.arrival(.init(id:b,screen:2)),.holdBegan(.press),.holdEnded(.press),.displaysChanged([],main:nil,custom:nil),.displaysChanged([1],main:1,custom:nil),.moveRequested(.thumbnail),.moveReady,.moveCancelled(restore:true),.moveEnded,.hoverEntered,.hoverExited,.settingsChanged(enabled:false,duration:5,hover:true)]
         var exhaustive = 0
         func walk(_ run: Run, _ depth: Int) {
             exhaustive += 1
@@ -516,7 +534,7 @@ enum TrayStateMachineChecks {
                     .holdBegan(.otherButton(2)), .holdEnded(.otherButton(2)),
                     .holdBegan(.otherButton(3)), .holdEnded(.otherButton(3)),
                     .moveRequested(.settings(2)), .moveReady, .moveDragged,
-                    .moveCancelled(restore:true), .moveDropped(ok:random(2) == 0), .moveEnded(pointerInside:random(2) == 0),
+                    .moveCancelled(restore:true), .moveDropped(ok:random(2) == 0), .moveEnded,
                     .hoverEntered, .hoverExited, .hoverElapsed(r.state.hoverSerial),
                     .expiryFired(r.state.expirySerial), .expiryFired(0), .idleFired(r.state.idleSerial),
                     .showLatest, .reloadCompleted(r.state.displayed?.id ?? a,r.state.reloadSerial,valid:true),

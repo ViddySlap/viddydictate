@@ -65,7 +65,7 @@ enum ScreenshotTrayStateMachine {
         case placementChanged(custom: ScreenID?), positionChanged(custom: ScreenID?)
         case layoutRequested
         case moveRequested(Origin), moveReady, moveDragged, moveCancelled(restore: Bool)
-        case moveDropped(ok: Bool), moveEnded(pointerInside: Bool)
+        case moveDropped(ok: Bool), moveEnded
         case pointerActivity, idleFired(UInt64, buttonsHeld: Bool = false)
         case expiryFired(UInt64)
         case hoverEntered, hoverExited, hoverElapsed(UInt64)
@@ -108,18 +108,6 @@ enum ScreenshotTrayStateMachine {
             observations[id] = check(id)
         }
         return observations
-    }
-
-    // Predict the exit presentation from the very observations queued by the shell.
-    // The reducer owns adoption, expiry and hold rules for geometry as well as pixels.
-    static func moveExitPreview(_ state: State, observations: [ItemID: Bool], now: TimeInterval) -> State {
-        var preview = state
-        for id in [state.displayed?.id, state.pending?.id].compactMap({ $0 }) {
-            if let valid = observations[id] {
-                preview = reduce(preview, .init(action: .validity(id, valid), now: now)).0
-            }
-        }
-        return reduce(preview, .init(action: .moveEnded(pointerInside: false), now: now)).0
     }
 
     static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
@@ -204,7 +192,6 @@ enum ScreenshotTrayStateMachine {
                 s.enlarged = false; s.deferredShrink = false
                 if s.visible { startExpiry() }
             }
-            if s.lifetime == .paused, !s.enlarged, s.visible { startExpiry() }
             if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
             s.deferredLayout = false
             if s.deferredLatest { latest() }
@@ -261,7 +248,9 @@ enum ScreenshotTrayStateMachine {
             s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin)
             s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
             s.hoverRequested = false; s.hoverSuppressed = true
-            // A paused lifetime remains paused until exit, rather than ticking in Move.
+            // Resolve forced-shrink expiry now, even with a press/menu held.
+            // Move defers expiry handling, never the deadline itself.
+            if s.lifetime == .paused, s.visible { startExpiry() }
             s.enlarged = false; s.deferredShrink = false
             effects += [.invalidateWork, .beginMove(origin), .startWiggle]
             armIdle()
@@ -276,9 +265,9 @@ enum ScreenshotTrayStateMachine {
             endMove(restore: true)
             if ok { effects.insert(.commitCustom, at: 0) }
             effects.append(.postStatus(ok ? "" : "Couldn't remember that spot."))
-        case let .moveEnded(pointerInside):
+        case .moveEnded:
             guard let move = s.move, move.phase == .ending else { break }
-            s.move = nil; s.pointerInside = pointerInside; s.hoverSuppressed = pointerInside
+            s.move = nil; s.hoverSuppressed = true
             hide()
             if !move.restore || !s.enabled {
                 if let pending = s.pending { effects.append(.retire(pending.id)) }
@@ -299,10 +288,11 @@ enum ScreenshotTrayStateMachine {
                 else if s.move == nil, !s.enlarged, !s.holds.contains(.externalDrag) { expire() }
             }
         case .hoverEntered:
-            s.pointerInside = true
-            if s.move != nil { armIdle() } else { requestHover() }
+            if s.move != nil { armIdle(); break }
+            s.pointerInside = true; requestHover()
         case .hoverExited:
-            s.pointerInside = false; s.hoverSuppressed = false; s.hoverRequested = false
+            s.pointerInside = false; s.hoverRequested = false
+            if s.move == nil { s.hoverSuppressed = false }
             effects.append(.stopWiggle)
             if s.move != nil { armIdle() } else { requestHover() }
         case let .hoverElapsed(token):
