@@ -102,6 +102,26 @@ enum ScreenshotTrayStateMachine {
         previous.lastDisplay != current.lastDisplay || previous.lastDisplay.flatMap { previous.displays[$0] } != current.lastDisplay.flatMap { current.displays[$0] }
     }
 
+    static func observeValidity(_ state: State, check: (ItemID) -> Bool) -> [ItemID: Bool] {
+        var observations: [ItemID: Bool] = [:]
+        for id in [state.displayed?.id, state.pending?.id].compactMap({ $0 }) where observations[id] == nil {
+            observations[id] = check(id)
+        }
+        return observations
+    }
+
+    // Predict the exit presentation from the very observations queued by the shell.
+    // The reducer owns adoption, expiry and hold rules for geometry as well as pixels.
+    static func moveExitPreview(_ state: State, observations: [ItemID: Bool], now: TimeInterval) -> State {
+        var preview = state
+        for id in [state.displayed?.id, state.pending?.id].compactMap({ $0 }) {
+            if let valid = observations[id] {
+                preview = reduce(preview, .init(action: .validity(id, valid), now: now)).0
+            }
+        }
+        return reduce(preview, .init(action: .moveEnded(pointerInside: false), now: now)).0
+    }
+
     static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
         var s = state
         var effects: [Effect] = []
@@ -359,7 +379,8 @@ enum ScreenshotTrayStateMachine {
                     // Withdraw stale pixels immediately, even during a hold or
                     // reload. Keep metadata until flush can settle ownership.
                     hide()
-                } else if valid {
+                } else if valid, s.displayed?.id == id,
+                          state.displayed?.valid != true || s.rendered != id {
                     flush()
                 }
             }

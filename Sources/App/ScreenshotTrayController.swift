@@ -159,12 +159,14 @@ final class ScreenshotTrayController {
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
             panel.setMoving(false); panel.orderOut(nil)
-            validateItems()
-            // Test the item that exit will actually adopt, including a differently
-            // shaped pending arrival, rather than the last dragged frame.
-            let pending=machine.pending.flatMap { record in items[record.id].flatMap { valid($0) ? (record,$0) : nil } }
-            let displayed=machine.displayed.flatMap { record in items[record.id].flatMap { machine.visible && valid($0) ? (record,$0) : nil } }
-            let restored=(pending ?? displayed).flatMap { record,item -> NSRect? in
+            let observations=validateItems()
+            // Validity events are queued while applying effects. Preview their exact
+            // reducer decision using those same observations, without reopening files.
+            let exit=Machine.moveExitPreview(machine, observations:observations, now:ProcessInfo.processInfo.systemUptime)
+            let restoredItem=exit.displayed.flatMap { record in
+                exit.rendered == record.id ? items[record.id].map { (record,$0) } : nil
+            }
+            let restored=restoredItem.flatMap { record,item -> NSRect? in
                 guard Settings.screenshotTrayEnabled else { return nil }
                 let id=resolvedCustomScreen() ?? record.screen ?? machine.main
                 return availableScreens().first(where:{ screenID($0)==id }).flatMap { frame(item,on:$0,enlarged:false) }
@@ -308,10 +310,14 @@ final class ScreenshotTrayController {
     }
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
-    private func validateItems() {
-        for id in [machine.displayed?.id,machine.pending?.id].compactMap({ $0 }) {
-            if let item=items[id] { send(.validity(id,valid(item))) }
+    @discardableResult private func validateItems() -> [UUID: Bool] {
+        let observations=Machine.observeValidity(machine) { id in
+            items[id].map { valid($0) } ?? false
         }
+        for id in [machine.displayed?.id,machine.pending?.id].compactMap({ $0 }) {
+            if let result=observations[id] { send(.validity(id,result)) }
+        }
+        return observations
     }
     private func retireCurrent() { send(.dismiss) }
     private func frame(_ item:LiveItem,on screen:NSScreen,enlarged:Bool) -> NSRect? {

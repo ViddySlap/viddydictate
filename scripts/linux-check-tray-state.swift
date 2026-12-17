@@ -442,6 +442,50 @@ enum TrayStateMachineChecks {
             r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.arrive(b)
             r.send(.holdEnded(.press)); check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"old hover token replaced with retry for displayed pending")
         }
+        sequence("M51 exit geometry and adoption share one identity observation") { r in
+            for first in [false, true] {
+                r = Run(duration: 0); r.arrive(); r.move(); r.arrive(b, screen: 2)
+                r.send(.moveCancelled(restore: true))
+                // A second filesystem result would contradict the first. Only the
+                // recorded first result is supplied to both frame and adoption.
+                let identityResults = [first, !first]
+                var reads = 0
+                let observations = M.observeValidity(r.state) { id in
+                    guard id == b else { return true }
+                    defer { reads += 1 }
+                    return identityResults[reads]
+                }
+                let frameDecision = M.moveExitPreview(r.state, observations: observations, now: r.now)
+                r.send(.validity(a, observations[a]!)); r.send(.validity(b, observations[b]!))
+                r.send(.moveEnded(pointerInside: false))
+                let expected = first ? b : a
+                check(frameDecision.rendered == expected && r.state.rendered == expected,
+                      "M51 conflicting later read cannot change frame or adopted item")
+                check(frameDecision.renderedScreen == r.state.renderedScreen,
+                      "M51 restoration geometry uses adopted item's screen")
+                check(r.effects.contains(.present(expected, first ? 2 : 1)), "M51 effect agrees with frame")
+                check(reads == 1, "M51 conflicting second identity result is never read")
+            }
+        }
+        sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
+            r = Run(duration: 0); r.arrive()
+            var presentations = 0
+            for _ in 0..<10 {
+                r.send(.validity(a, true))
+                presentations += r.effects.filter { if case .present = $0 { return true }; return false }.count
+                check(r.effects.isEmpty, "S9 unchanged valid tick has no effects")
+            }
+            check(presentations == 0, "S9 repeated ticks emit zero presentations")
+            r.send(.holdBegan(.menu)); r.send(.holdBegan(.press))
+            r.send(.validity(a, false)); r.send(.validity(a, true))
+            check(r.state.rendered == nil, "S9 recovery waits for holds")
+            r.send(.holdEnded(.menu)); check(r.state.rendered == nil, "S9 all holds must end")
+            r.send(.holdEnded(.press))
+            presentations += r.effects.filter { if case .present = $0 { return true }; return false }.count
+            r.send(.validity(a, true))
+            presentations += r.effects.filter { if case .present = $0 { return true }; return false }.count
+            check(presentations == 1 && r.state.rendered == a, "S9 recovery emits one presentation")
+        }
         // Exhaust every sequence of length 0...4, from empty and visible initial states.
         let alphabet: [M.Action] = [.arrival(.init(id:b,screen:2)),.holdBegan(.press),.holdEnded(.press),.displaysChanged([],main:nil,custom:nil),.displaysChanged([1],main:1,custom:nil),.moveRequested(.thumbnail),.moveReady,.moveCancelled(restore:true),.moveEnded(pointerInside:false),.hoverEntered,.hoverExited,.settingsChanged(enabled:false,duration:5,hover:true)]
         var exhaustive = 0
