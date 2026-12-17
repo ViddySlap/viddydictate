@@ -53,6 +53,7 @@ enum CaptureInventorySelfTest {
         Row(number: 18, file: "PromptEditorSheet.swift", scope: "PromptEditorSheet.build", coverage: .notHUD),
         Row(number: 19, file: "RecentClipboardPanel.swift", scope: "RecentClipboardPanel.init", coverage: .own),
         Row(number: 20, file: "ScreenshotTrayPanel.swift", scope: "ScreenshotTrayPanel.init", coverage: .own),
+        Row(number: 21, file: "ScreenshotTrayPanel.swift", scope: "ScreenshotTrayPanel.setMoving", coverage: .own),
     ]
 
     private static let floatingHelper = (file: "Phosphor.swift", scope: "Phosphor.configureFloatingPanel")
@@ -159,9 +160,9 @@ enum CaptureInventorySelfTest {
         }
         constructions.sort { ($0.file, $0.index) < ($1.file, $1.index) }
 
-        reporter.record("capture inventory: the table is 20 distinct rows, #1-#11 and #19-#20 HUD, #12-#18 not",
-                        table.map(\.number) == Array(1...20)
-                            && Set(table.map { "\($0.file) \($0.scope)" }).count == 20
+        reporter.record("capture inventory: the table is 21 distinct rows, #1-#11 and #19-#21 HUD, #12-#18 not",
+                        table.map(\.number) == Array(1...21)
+                            && Set(table.map { "\($0.file) \($0.scope)" }).count == 21
                             && table.allSatisfy { ($0.coverage == .notHUD) == (12...18).contains($0.number) })
 
         func found(_ row: Row) -> [Site] {
@@ -218,8 +219,8 @@ enum CaptureInventorySelfTest {
             + table.filter { $0.coverage == .own }.map { ($0.file, $0.scope) })
             .map { "\($0.0) \($0.1)" }.sorted()
         let actual = registrations.map { "\($0.file) \($0.place.scope)" }.sorted()
-        reporter.record("capture inventory: exactly nine registrations, each where the table puts it",
-                        expected.count == 9 && actual == expected,
+        reporter.record("capture inventory: exactly ten registrations, each where the table puts it",
+                        expected.count == 10 && actual == expected,
                         "found=\(registrations.count) \(actual == expected ? "" : "\(actual)")")
 
         reporter.record("capture inventory: only CaptureExclusion.swift assigns sharingType",
