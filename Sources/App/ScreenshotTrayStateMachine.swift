@@ -47,6 +47,7 @@ enum ScreenshotTrayStateMachine {
         var enlarged = false
         var pointerInside = false
         var hoverSuppressed = false
+        // An entry or elapsed entry callback actually blocked by an interaction hold.
         var hoverRequested = false
         var deferredLayout = false
         var deferredLatest = false
@@ -170,6 +171,10 @@ enum ScreenshotTrayStateMachine {
         func requestHover() {
             s.hoverSerial += 1
             guard s.hoverEnabled, !s.hoverSuppressed, s.move == nil, s.visible else { return }
+            if s.pointerInside, !s.holds.isEmpty {
+                s.hoverRequested = true
+                return
+            }
             effects.append(.resumeHover(s.hoverSerial, s.pointerInside ? 0.15 : 0.2))
         }
         func latest() {
@@ -227,12 +232,15 @@ enum ScreenshotTrayStateMachine {
             // Never change action/geometry authority while any captured gesture owns it.
             if let pending = s.pending { effects.append(.retire(pending.id)) }
             s.pending = item
+            // A replacement deferred under the pointer also defers enlargement;
+            // adoption invalidates the old item's entry callback.
+            if !s.holds.isEmpty, s.pointerInside, s.hoverEnabled, !s.hoverSuppressed, s.move == nil {
+                s.hoverRequested = true
+            }
             flush()
         case let .holdBegan(kind):
             s.holds.insert(kind)
-            if s.move == nil, s.pointerInside, s.hoverEnabled, !s.hoverSuppressed, !s.enlarged {
-                s.hoverRequested = true
-            }
+            // A press alone is not a hover entry. Preserve any already armed timer.
             if s.move != nil { effects.append(.stopWiggle); armIdle() }
         case let .holdEnded(kind):
             s.holds.remove(kind)
@@ -318,7 +326,12 @@ enum ScreenshotTrayStateMachine {
             if s.move != nil { armIdle() } else { requestHover() }
         case let .hoverElapsed(token):
             guard token == s.hoverSerial, s.move == nil, s.hoverEnabled, !s.hoverSuppressed else { break }
-            if !s.holds.isEmpty { s.hoverRequested = s.pointerInside; s.deferredShrink = !s.pointerInside && s.enlarged; break }
+            if !s.holds.isEmpty {
+                s.hoverRequested = s.pointerInside
+                // An entry callback cannot erase a queued topology-recovery shrink.
+                s.deferredShrink = s.deferredShrink || (!s.pointerInside && s.enlarged)
+                break
+            }
             if s.pointerInside, s.visible, s.displayed?.valid == true, !s.enlarged, !s.screens.isEmpty {
                 cancelExpiry(); s.lifetime = .paused; s.enlarged = true; present()
             } else if !s.pointerInside, s.enlarged {

@@ -49,6 +49,51 @@ enum TrayStateMachineChecks {
             var run = Run(); body(&run); count += 1
             print("PASS tray sequence \(name)")
         }
+        sequence("M67 recovery followed by middle press preserves expiry") { r in
+            r = Run(duration:10); r.arrive(); r.enlarge()
+            r.send(.displaysChanged([1], main:1, custom:nil), at:4)
+            let lifetime = r.state.lifetime, hover = r.state.hoverSerial
+            check(lifetime == .running(token:r.state.expirySerial,deadline:14), "recovery deadline is 14")
+            r.send(.holdBegan(.otherButton(2)), at:6)
+            r.send(.holdEnded(.otherButton(2)), at:7)
+            check(!r.state.enlarged && !r.state.hoverRequested && r.state.hoverSerial == hover && r.state.lifetime == lifetime, "middle press cannot manufacture entry")
+            r.send(.expiryFired(r.state.expirySerial), at:14)
+            check(!r.state.visible, "recovered item expires at 14")
+        }
+        sequence("M67b left press without entry does not enlarge") { r in
+            r.arrive(); let hover = r.state.hoverSerial, lifetime = r.state.lifetime
+            r.send(.holdBegan(.press), at:1); r.send(.holdEnded(.press), at:2)
+            check(r.state.hoverSerial == hover && !r.state.hoverRequested && !r.state.enlarged && r.state.lifetime == lifetime, "left press preserves rest lifetime")
+        }
+        sequence("M66 original entry timer survives brief press") { r in
+            r = Run(duration:10); r.arrive()
+            r.send(.hoverEntered, at:9.80); let hover = r.state.hoverSerial
+            r.send(.holdBegan(.press), at:9.81); r.send(.holdEnded(.press), at:9.90)
+            check(r.state.hoverSerial == hover && !r.state.hoverRequested, "release preserves original callback")
+            r.send(.hoverElapsed(hover), at:9.95)
+            check(r.state.enlarged && r.state.lifetime == .paused, "original callback enlarges before expiry")
+        }
+        sequence("M67c entry during hold resumes once after release") { r in
+            r.arrive(); r.send(.holdBegan(.press), at:1)
+            r.send(.hoverEntered, at:2)
+            check(r.state.hoverRequested && r.effects.isEmpty, "held entry defers scheduling")
+            r.send(.holdEnded(.press), at:3); let hover = r.state.hoverSerial
+            check(r.effects.contains(.resumeHover(hover,0.15)) && !r.state.hoverRequested, "release schedules one blocked entry")
+            r.send(.holdEnded(.press), at:3.05)
+            check(r.state.hoverSerial == hover, "repeated release cannot replace timer")
+            r.send(.hoverElapsed(hover), at:3.15)
+            check(r.state.enlarged, "blocked entry enlarges after release delay")
+        }
+        sequence("S64 held entry callback preserves recovery shrink") { r in
+            r = Run(duration:10); r.arrive(); r.enlarge()
+            r.send(.hoverEntered, at:3); let hover = r.state.hoverSerial
+            r.send(.holdBegan(.press), at:3.01)
+            r.send(.displaysChanged([1], main:1, custom:nil), at:3.02)
+            r.send(.hoverElapsed(hover), at:3.15)
+            check(r.state.deferredShrink, "entry callback retains forced shrink")
+            r.send(.holdEnded(.press), at:4)
+            check(!r.state.enlarged && !r.state.deferredShrink && r.state.lifetime == .running(token:r.state.expirySerial,deadline:14), "release shrinks and starts one duration")
+        }
         sequence("M1 watcher-off placement") { r in
             r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.move(.settings(2))
             check(r.state.move?.origin == .settings(2), "disabled placement remains available")
