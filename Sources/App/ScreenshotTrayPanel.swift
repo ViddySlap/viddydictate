@@ -70,7 +70,6 @@ private final class TrayInteractiveView: NSView {
         wantsLayer=true; layer?.borderWidth=value ? 1 : 0; layer?.borderColor=NSColor.labelColor.cgColor
         stopWiggle()
         if value {
-            imageView.image=nil; playBadge.isHidden=true
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
                 let turn=CAKeyframeAnimation(keyPath:"transform.rotation.z")
                 turn.values=[0,Double.pi/120,-Double.pi/120,0]; turn.duration=0.18; turn.repeatCount=3
@@ -83,7 +82,7 @@ private final class TrayInteractiveView: NSView {
     }
     override func draw(_ dirtyRect:NSRect) {
         super.draw(dirtyRect)
-        if moving { ("Tray position" as NSString).draw(in:bounds.insetBy(dx:5,dy:20),withAttributes:[.font:NSFont.systemFont(ofSize:10),.foregroundColor:NSColor.labelColor]) }
+        if moving && imageView.image == nil { ("Tray position" as NSString).draw(in:bounds.insetBy(dx:5,dy:20),withAttributes:[.font:NSFont.systemFont(ofSize:10),.foregroundColor:NSColor.labelColor]) }
     }
     private func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn"); layer?.removeAnimation(forKey:"moveSlide") }
     override func resetCursorRects() { if moving { addCursorRect(bounds,cursor:moveHeld ? .closedHand : .openHand) } }
@@ -142,7 +141,7 @@ private final class TrayInteractiveView: NSView {
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; if !moving { onHover?(false) } }
     override func mouseDown(with event:NSEvent) {
         pressed=true
-        if moving { stopWiggle(); moveHeld=true; dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(); return }
+        if moving { stopWiggle(); moveHeld=true; window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(); return }
         invalidateGesture()
         guard let target else { return }
         gestureID=UUID()
@@ -169,7 +168,7 @@ private final class TrayInteractiveView: NSView {
     }
     override func mouseUp(with event:NSEvent) {
         defer { pressed=false; onHoldEnded?() }
-        if moving { moveHeld=false; onMoveActivity?(); if dragStarted { onMoveDrop?() }; return }
+        if moving { moveHeld=false; window?.invalidateCursorRects(for:self); NSCursor.openHand.set(); onMoveActivity?(); if dragStarted { onMoveDrop?() }; return }
         defer { invalidateGesture() }
         guard downGeneration==generation,let downTarget,!dragStarted else{return}
         let serial=clickSerial, epoch=downGeneration

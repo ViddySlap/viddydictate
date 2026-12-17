@@ -173,7 +173,7 @@ enum ScreenshotTrayModel {
     static func placement(size: Size, visible: Rect, corner: Corner, inset: Double = 16) -> Rect {
         let point = CustomPoint(u: corner == .lowerLeft || corner == .upperLeft ? 0 : 1,
                                 v: corner == .lowerLeft || corner == .lowerRight ? 0 : 1)
-        let area = customArea(size: size, visible: visible)
+        let area = customArea(size: size, visible: visible, inset: inset)
         let fit = fitted(size, in: area)
         return Rect(x: area.x + point.u * max(0, area.width - fit.width), y: area.y + point.v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
     }
@@ -239,7 +239,11 @@ extension ScreenshotTrayModel {
     struct Display {
         let identity: UUID?
         let visible: Rect
+        let frame: Rect
         let isMain: Bool
+        init(identity: UUID?, visible: Rect, frame: Rect? = nil, isMain: Bool) {
+            self.identity=identity; self.visible=visible; self.frame=frame ?? visible; self.isMain=isMain
+        }
     }
     struct CustomPlacement {
         let displayIndex: Int
@@ -257,8 +261,8 @@ extension ScreenshotTrayModel {
         return Size(width: size.width * scale, height: size.height * scale)
     }
     // Reduce margin before reducing the thumbnail.
-    static func customArea(size: Size, visible: Rect) -> Rect {
-        let margin = min(16, max(0, (visible.width - size.width) / 2), max(0, (visible.height - size.height) / 2))
+    static func customArea(size: Size, visible: Rect, inset: Double = 16) -> Rect {
+        let margin = min(max(0,inset), max(0, (visible.width - size.width) / 2), max(0, (visible.height - size.height) / 2))
         return safeArea(visible, inset: margin)
     }
     static func customFrame(size: Size, visible: Rect, point: CustomPoint) -> Rect {
@@ -277,13 +281,13 @@ extension ScreenshotTrayModel {
     }
     static func dropDisplay(rest: Rect, pointer: Rect, displays: [Display]) -> Int? {
         let cx = rest.x + rest.width / 2, cy = rest.y + rest.height / 2
-        if let index = displays.firstIndex(where: { cx >= $0.visible.x && cx <= $0.visible.x + $0.visible.width && cy >= $0.visible.y && cy <= $0.visible.y + $0.visible.height }) { return index }
+        if let index = displays.firstIndex(where: { cx >= $0.frame.x && cx <= $0.frame.x + $0.frame.width && cy >= $0.frame.y && cy <= $0.frame.y + $0.frame.height }) { return index }
         let areas = displays.map { screen in
-            max(0, min(rest.x + rest.width, screen.visible.x + screen.visible.width) - max(rest.x, screen.visible.x)) *
-            max(0, min(rest.y + rest.height, screen.visible.y + screen.visible.height) - max(rest.y, screen.visible.y))
+            max(0, min(rest.x + rest.width, screen.frame.x + screen.frame.width) - max(rest.x, screen.frame.x)) *
+            max(0, min(rest.y + rest.height, screen.frame.y + screen.frame.height) - max(rest.y, screen.frame.y))
         }
         if let index = areas.indices.max(by: { areas[$0] < areas[$1] }), areas[index] > 0 { return index }
-        return displays.firstIndex { pointer.x >= $0.visible.x && pointer.x <= $0.visible.x + $0.visible.width && pointer.y >= $0.visible.y && pointer.y <= $0.visible.y + $0.visible.height }
+        return displays.firstIndex { pointer.x >= $0.frame.x && pointer.x <= $0.frame.x + $0.frame.width && pointer.y >= $0.frame.y && pointer.y <= $0.frame.y + $0.frame.height }
     }
     static func customPlacement(size: Size, locations: CustomLocations, displays: [Display]) -> CustomPlacement? {
         guard let id = locations.lastDisplay, let point = locations.displays[id], !displays.isEmpty else { return nil }

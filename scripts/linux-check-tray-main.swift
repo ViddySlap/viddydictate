@@ -2,6 +2,18 @@ import Foundation
 import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
+// Repair B: ownership includes reserved bands; normalization still uses safe areas.
+let ownershipDisplays: [ScreenshotTrayModel.Display] = [
+    .init(identity:UUID(),visible:.init(x:0,y:100,width:1000,height:700),frame:.init(x:0,y:0,width:1000,height:800),isMain:true),
+    .init(identity:UUID(),visible:.init(x:1000,y:0,width:800,height:700),frame:.init(x:1000,y:0,width:800,height:800),isMain:false)
+]
+check(ScreenshotTrayModel.dropDisplay(rest:.init(x:100,y:10,width:72,height:72),pointer:.init(x:1500,y:50,width:0,height:0),displays:ownershipDisplays) == 0,"M4 center in reserved Dock band owns drop")
+check(ScreenshotTrayModel.dropDisplay(rest:.init(x:970,y:10,width:72,height:72),pointer:.init(x:100,y:50,width:0,height:0),displays:ownershipDisplays) == 1,"M4 cross-display center precedes intersection and pointer")
+check(ScreenshotTrayModel.dropDisplay(rest:.init(x:3000,y:3000,width:72,height:72),pointer:.init(x:100,y:20,width:0,height:0),displays:ownershipDisplays) == 0,"M4 pointer fallback uses full display")
+let insetFrame=ScreenshotTrayModel.placement(size:.init(width:72,height:36),visible:.init(x:0,y:0,width:1000,height:800),corner:.lowerLeft,inset:30)
+check(insetFrame.x == 30 && insetFrame.y == 30,"S1 explicit corner inset honored")
+let reducedInset=ScreenshotTrayModel.placement(size:.init(width:72,height:36),visible:.init(x:0,y:0,width:80,height:40),corner:.lowerLeft,inset:30)
+check(reducedInset.x == 2 && reducedInset.y == 2 && reducedInset.width == 72,"S1 margin reduced before scaling")
 // Slice 10: persistent placement is pure and never saves temporary fallback screens.
 let displayA = UUID(), displayB = UUID()
 let safe = ScreenshotTrayModel.Rect(x: -1200, y: -500, width: 1000, height: 800)

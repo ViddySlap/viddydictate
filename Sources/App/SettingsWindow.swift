@@ -22,6 +22,7 @@ enum SettingsTab: String, CaseIterable {
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private weak var tabView: NSTabView?
+    private weak var appearanceView: AppearanceSettingsView?
 
     // Live preview meter (its own recorder so it never touches the dictation recorder's buffer).
     private let previewRecorder = AudioRecorder()
@@ -130,6 +131,12 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         // Don't grab the mic if a dictation is already running; the observer resumes it on end.
         if !Settings.isDictationActive { startPreview() }
         startMicNoteTimer()
+    }
+
+    func showTraySettings() {
+        show(tab: .appearance)
+        window?.contentView?.layoutSubtreeIfNeeded()
+        appearanceView?.scrollTrayIntoView()
     }
 
     private func startPreview() {
@@ -431,6 +438,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     private func buildAppearanceContent() -> NSView {
         let root = FlippedView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: 10))
         let appearance = AppearanceSettingsView(width: contentWidth)
+        appearanceView = appearance
         appearance.frame.origin = .zero
         root.addSubview(appearance)
         root.frame.size.height = appearance.frame.maxY
@@ -644,6 +652,24 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 /// color panel via a color well), a live preview of the derived shades, and the one HUD-size slider
 /// with a drawn size preview.
 private final class AppearanceSettingsView: NSView {
+    private weak var trayCardView: NSView?
+
+    func scrollTrayIntoView() {
+        guard let card = trayCardView else { return }
+        card.scrollToVisible(card.bounds.insetBy(dx: 0, dy: -12))
+    }
+
+    private static func trayPositionSummary() -> String {
+        guard ScreenshotTrayModel.position(Settings.screenshotTrayCorner) == .custom,
+              let savedID = Settings.screenshotTrayCustomLocations.lastDisplay else { return "" }
+        let screen = NSScreen.screens.first { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                  let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return false }
+            return UUID(uuidString: CFUUIDCreateString(nil, uuid) as String) == savedID
+        }
+        return "Custom · " + (screen?.localizedName ?? "Saved display unavailable")
+    }
+
     override var isFlipped: Bool { true }
 
     private var uiSizeSlider: NSSlider!
@@ -735,6 +761,7 @@ private final class AppearanceSettingsView: NSView {
         addSubview(sectionHeader("SCREENSHOT TRAY", y: trayY))
         let trayCard = SettingsSectionKit.card(frame: NSRect(x: L, y: trayY + 22, width: width - 2 * L, height: 360), identifier: "card.screenshot-tray")
         addSubview(trayCard)
+        trayCardView = trayCard
         let enabled = NSSwitch(frame: NSRect(x: 14, y: 12, width: 40, height: 22)); enabled.state = Settings.screenshotTrayEnabled ? .on : .off
         enabled.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-enabled"); enabled.target = self; enabled.action = #selector(toggleScreenshotTray(_:)); trayCard.addSubview(enabled)
         trayCard.addSubview(plainLabel("Show new screenshots", x: 66, y: 14, w: 210, bold: true))
@@ -775,10 +802,19 @@ private final class AppearanceSettingsView: NSView {
         moveStatus.maximumNumberOfLines = 1
         moveStatus.lineBreakMode = .byTruncatingTail
         trayCard.addSubview(moveStatus)
-        moveStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotTrayMoveStatus"), object: nil, queue: .main) { [weak moveStatus] note in
-            guard let message = note.userInfo?["message"] as? String else { return }
+        let refreshMoveStatus = { [weak moveStatus] in
+            let summary = Self.trayPositionSummary()
+            let status = (NSApp.delegate as? AppDelegate)?.trayPlacementStatus ?? ""
+            let message = [summary, status].filter { !$0.isEmpty }.joined(separator: " — ")
             moveStatus?.stringValue = message
             moveStatus?.toolTip = message
+        }
+        refreshMoveStatus()
+        moveStatus.statusObserver = NotificationCenter.default.addObserver(forName: Notification.Name("VDScreenshotTrayMoveStatus"), object: nil, queue: .main) { _ in
+            refreshMoveStatus()
+        }
+        moveStatus.settingsObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            refreshMoveStatus()
         }
         let hover = NSSwitch(frame: NSRect(x: 14, y: 140, width: 40, height: 22)); hover.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
         hover.identifier = NSUserInterfaceItemIdentifier("screenshot-tray-hover-enlarge"); hover.target = self; hover.action = #selector(toggleScreenshotHover(_:)); trayCard.addSubview(hover)
@@ -810,9 +846,10 @@ private final class AppearanceSettingsView: NSView {
             let active = Settings.screenshotTrayEnabled
             enabled?.state = active ? .on : .off
             duration?.isEnabled = active
-            corner?.isEnabled = active
-            place?.isEnabled = active
-            reset?.isEnabled = active && !Settings.screenshotTrayCustomLocations.displays.isEmpty
+            corner?.isEnabled = true
+            place?.isEnabled = true
+            reset?.isEnabled = !Settings.screenshotTrayCustomLocations.displays.isEmpty
+            refreshMoveStatus()
             hover?.isEnabled = active
             hover?.state = Settings.screenshotTrayHoverEnlarge ? .on : .off
             cleanup?.isEnabled = active
@@ -925,7 +962,7 @@ private final class AppearanceSettingsView: NSView {
             Settings.screenshotTrayCorner = value
         }
     }
-    @objc private func placeScreenshotTray() { (NSApp.delegate as? AppDelegate)?.startTrayMove() }
+    @objc private func placeScreenshotTray() { (NSApp.delegate as? AppDelegate)?.startTrayMove(on: window?.screen) }
     @objc private func resetScreenshotTrayPosition() { Settings.resetScreenshotTrayPosition() }
     @objc private func toggleScreenshotHover(_ sender: NSSwitch) { Settings.screenshotTrayHoverEnlarge = sender.state == .on }
     @objc private func toggleScreenshotCleanup(_ sender: NSSwitch) { Settings.screenshotTrayCleanup = sender.state == .on }

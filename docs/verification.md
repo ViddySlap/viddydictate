@@ -344,3 +344,46 @@ The following rows describe required acceptance work, not implemented behavior c
 | Live display recovery | MAC-PENDING | Custom fallback on CG main/first and return without writes; corners keep fallback through Show latest; running expiry retained and forced shrink starts duration once; ordinary press/staging/drag/menu defers relayout. |
 | Settings entry and normal gestures | MAC-PENDING | startTrayMove forwards Settings display; placement while disabled does not enable watcher; thumbnail starts at rest; hover requires leave/reenter; capture exclusion, image/recording drag and cleanup regressions. |
 | Slice 10B Linux verification (2026-12-17) | PASS | Swift 6.4.2 -parse of ScreenshotTrayPanel.swift, ScreenshotTrayController.swift and AppDelegate.swift, ordinary and -D SELFTEST: rc=0 each; bash scripts/linux-check-tray.sh rc=0; bash scripts/linux-check-clippop.sh rc=0 (25 checks); git diff --check rc=0. Parsing does not typecheck AppKit. Tray settings opens Appearance; automatic scrolling to tray card remains unimplemented. |
+
+### Repair A — current Settings guide (2026-12-17, supersedes Slice 10 historical guidance above)
+
+The head tree exposes Move tray, Custom, and Beside Dock in Position. Settings > Appearance
+has Place the tray now and Reset position. Position and Place remain available with Show new
+screenshots off; Reset is disabled only when no custom display records exist. Placement does
+not enable the watcher. Place passes the Settings window's screen to the shared move flow.
+Custom identifies the saved display by its presentation name (UUID remains the identity).
+The card reads retained controller placement status at construction and follows status,
+settings, and screen changes, including failures that occurred before Settings opened.
+Tray settings opens Appearance and scrolls the tray card into view. Earlier statements that
+Custom/Move are unexposed, buttons follow enabled state, Beside Dock is absent/deferred, or
+tray-card scrolling is unimplemented describe historical slices and do not describe this tree.
+
+| Repair A acceptance | State | Required evidence on macOS 26 and 27 |
+|---|---|---|
+| M1 disabled watcher | MAC-PENDING | Turn watcher off; Position and Place work; empty Custom enters neutral placement; cancel/drop does not enable watcher or ask folder access. Reset works with records while off and is disabled without records. |
+| M6 retained status and identity | MAC-PENDING | Fail a thumbnail drop before opening Settings: failure remains visible. Saved Custom identifies its display; unplug reports “Saved display unavailable; using saved position on Main display”; reconnect refreshes summary/status without writing fallback coordinates. Long text has full tooltip. |
+| M7 menu navigation | MAC-PENDING | From closed Settings or another tab, and after scrolling Appearance elsewhere, Tray settings selects Appearance and brings the entire tray card into view. Place uses this window's screen when no saved location exists. |
+| Repair A Linux checks | PASS | /home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc -parse Sources/App/SettingsWindow.swift rc=0; same command with -D SELFTEST rc=0; bash scripts/linux-check-tray.sh rc=0; bash scripts/linux-check-clippop.sh rc=0 (25 checks); git diff --check rc=0. Parse does not typecheck AppKit or prove interaction behavior. |
+
+## Repair B — 2026-12-17 (no commit, Linux)
+
+Only controller/panel/AppDelegate/model and Linux tray cases changed by this repairer. Concurrent Settings repair is a separate lane. AppKit is parsed, not typechecked or executed on Linux.
+
+| Finding | Cause | Fix file:line | Proof |
+|---|---|---|---|
+| M2 | Settings reused visible thumbnail placement priority | Sources/App/ScreenshotTrayController.swift:339 | Settings entry resolves saved Custom first, otherwise supplied Settings screen; thumbnail entry explicitly opts into current frame. MAC-PENDING: visible item B / saved A and no-saved Settings A. |
+| M3 | Move cleared the image and recording badge unconditionally | Sources/App/ScreenshotTrayPanel.swift:68 | Preserves displayed content; neutral label only with no image. MAC-PENDING: screenshot and recording wiggle, neutral tile, Reduce Motion. |
+| M4 | Ownership used safe visible rectangles | Sources/App/ScreenshotTrayModel.swift:282; Sources/App/ScreenshotTrayController.swift:338 | Full frame ownership separate from visibleFrame normalization. Linux cases pass for Dock-band center, cross-display center and pointer fallback. MAC-PENDING: actual multi-display release. |
+| M5 | Hover size used arrival display limits | Sources/App/ScreenshotTrayController.swift:250 | Computes hover dimensions from resolved Custom display before centering/clamping. MAC-PENDING: large arrival / small pinned display. |
+| M6 controller | Status was transient notification only | Sources/App/ScreenshotTrayController.swift:24; Sources/App/AppDelegate.swift:7 | Stored status, change notification, saved display name and unavailable-display message, retained failed-drop message. MAC-PENDING: open Settings after failure and unplug/reconnect. |
+| M7 AppDelegate | Menu opened ordinary Appearance position | Sources/App/AppDelegate.swift:9 | Calls agreed showTraySettings method. MAC-PENDING: card visible on menu navigation. |
+| M8 | Orphan test used arrival display | Sources/App/ScreenshotTrayController.swift:415 | Stores actual presentation display at show; interaction hold hides only if that display disappears. MAC-PENDING: pinned B with arrival A, remove each separately during menu/press. |
+| M9 | Hidden retained items skipped display recovery | Sources/App/ScreenshotTrayController.swift:402 | Arrival fallback resolved before visibility guard and on frame resolution, including asynchronous Show latest completion. MAC-PENDING: expire on B, unplug/reconnect, Show latest stays on fallback. |
+| M10 | Move entry started paused expiry prematurely | Sources/App/ScreenshotTrayController.swift:344; Sources/App/ScreenshotTrayController.swift:390 | Entry shrinks without scheduling; exit resumes saved deadline or starts duration when none existed. MAC-PENDING: enlarged five-second item, six-second move then cancel; running-deadline control. |
+| M11 | Forced shrink only resized hidden panel | Sources/App/ScreenshotTrayController.swift:426 | Deferred relayout explicitly presents restored rest item then starts duration once. MAC-PENDING: enlarged menu hold, unplug, close menu; repeated topology events preserve deadline. |
+| M12 | Outside monitors omitted middle/other buttons | Sources/App/ScreenshotTrayController.swift:355 | Both monitors include otherMouseDown; local monitor returns original event. MAC-PENDING: middle click in another app and ViddyDictate window. |
+| M13 | Held-state changes did not invalidate cursor rects | Sources/App/ScreenshotTrayPanel.swift:144; Sources/App/ScreenshotTrayPanel.swift:171 | Invalidates rects and updates cursor on press/release, including click without drag. MAC-PENDING: open/closed-hand transitions. |
+| M14 | Suppression required an exit event lost during Move | Sources/App/ScreenshotTrayController.swift:397 | At exit suppresses only if pointer actually remains inside restored visible frame. MAC-PENDING: Settings cancel with pointer outside then first entry; cancel inside then leave/reenter. |
+| S1 | Corner helper discarded inset | Sources/App/ScreenshotTrayModel.swift:173 | Threads inset into reducible safe-area helper. Linux explicit-30-point and reduced-margin cases pass. |
+
+Checks: Swift 6.4.2 `swiftc -parse` on all four owned Swift files rc=0; same with `-D SELFTEST` rc=0. `bash scripts/linux-check-tray.sh` rc=0, including new ownership/inset cases. `bash scripts/linux-check-clippop.sh` rc=0 (25 checks). `git diff --check` rc=0. Mac runtime, AppKit typecheck, cursor/animation, timer and display topology checks above remain MAC-PENDING.
