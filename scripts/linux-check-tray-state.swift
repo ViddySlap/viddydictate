@@ -674,6 +674,33 @@ enum TrayStateMachineChecks {
             r.send(.hoverElapsed(fresh), at:3.15)
             check(r.state.enlarged && r.state.lifetime == .paused, "fresh entry may enlarge")
         }
+        for (name, hold) in [("M70", M.Hold.otherButton(2)), ("M70c", M.Hold.press)] {
+            sequence("\(name) held exit shrinks at release and expires at t=13") { r in
+                r.arrive(); r.enlarge()
+                r.send(.holdBegan(hold), at:2)
+                r.send(.hoverExited, at:4)
+                check(!r.state.pointerInside && r.state.enlarged, "exit recorded without resizing held item")
+                r.send(.holdEnded(hold), at:8)
+                check(!r.state.enlarged && r.state.lifetime == .running(token:r.state.expirySerial,deadline:13), "release outside starts one five-second lifetime")
+                let token = r.state.expirySerial
+                r.send(.holdEnded(hold), at:9)
+                check(r.state.expirySerial == token, "duplicate release cannot restart expiry")
+                r.send(.expiryFired(token), at:13)
+                check(!r.state.visible, "expires at thirteen")
+            }
+        }
+        sequence("M70b held exit and return keeps enlargement paused") { r in
+            r.arrive(); r.enlarge()
+            r.send(.holdBegan(.otherButton(2)), at:2)
+            r.send(.hoverExited, at:4)
+            r.send(.hoverEntered, at:6)
+            check(r.effects.isEmpty && r.state.pointerInside, "held reentry records location without arming hover")
+            r.send(.holdEnded(.otherButton(2)), at:8)
+            check(r.state.enlarged && r.state.lifetime == .paused, "release inside preserves enlargement")
+            r.send(.hoverExited, at:9)
+            r.send(.hoverElapsed(r.state.hoverSerial), at:9.2)
+            check(!r.state.enlarged && r.state.lifetime == .running(token:r.state.expirySerial,deadline:14.2), "real exit resumes normal shrink")
+        }
         sequence("BP1 arrival replacement invalidates expiry, hover and reload") { r in
             r.arrive(); let expiry = r.state.expirySerial
             r.send(.hoverEntered); let hover = r.state.hoverSerial

@@ -230,6 +230,14 @@ enum ScreenshotTrayStateMachine {
             if s.move != nil { effects.append(.stopWiggle); armIdle() }
         case let .holdEnded(kind):
             s.holds.remove(kind)
+            // No callback observed or synthesized during the hold can become
+            // eligible merely because the button was released.
+            s.hoverSerial += 1
+            // Exit remains meaningful during a hold. Settle it at final release,
+            // using the latest pointer location; returning inside never enlarges.
+            if s.holds.isEmpty, s.enlarged, !s.pointerInside {
+                s.deferredShrink = true
+            }
             if s.move?.exited == true, s.holds.isEmpty { s.move = nil }
             if s.move?.phase != .ending, s.move != nil { armIdle() }
             flush()
@@ -304,8 +312,10 @@ enum ScreenshotTrayStateMachine {
             }
         case .hoverEntered:
             if s.move != nil { armIdle(); break }
+            // Track location even when the entry's enlargement is dropped.
+            s.pointerInside = true
             guard s.holds.isEmpty else { break }
-            s.pointerInside = true; requestHover()
+            requestHover()
         case .hoverExited:
             s.pointerInside = false
             if s.move == nil { s.hoverSuppressed = false }
