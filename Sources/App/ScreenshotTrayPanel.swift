@@ -132,9 +132,7 @@ private final class TrayInteractiveView: NSView {
         resetInteractions(); pressed=false; dragStarted=false; movePointer = .zero; moveOrigin = .zero; moving=value;
         if !value { trackingMenu?.cancelTracking() }; closeButton.isHidden=true
         wantsLayer=true
-        let reduceMotion=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        layer?.borderWidth=value ? (reduceMotion ? 2 : 1) : 0
-        layer?.borderColor=(reduceMotion ? NSColor.controlAccentColor : NSColor.labelColor).cgColor
+        layer?.borderWidth=0
         alphaValue=1
         needsDisplay=true; window?.invalidateCursorRects(for:self)
     }
@@ -143,9 +141,13 @@ private final class TrayInteractiveView: NSView {
         if moving && imageView.image == nil { ("Tray position" as NSString).draw(in:bounds.insetBy(dx:5,dy:20),withAttributes:[.font:NSFont.systemFont(ofSize:10),.foregroundColor:NSColor.labelColor]) }
     }
     func startWiggle() {
-        guard moving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        guard let layer else { return }
+        guard moving, let layer else { return }
         stopWiggle()
+        // Choose both cues from one sample after the deferred startup's epoch check.
+        let reduceMotion=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        layer.borderWidth=reduceMotion ? 2 : 1
+        layer.borderColor=(reduceMotion ? NSColor.controlAccentColor : NSColor.labelColor).cgColor
+        guard !reduceMotion else { return }
         // Restore AppKit's geometry before any subsequent view frame change.
         wiggleGeometry=(layer,layer.anchorPoint,layer.position)
         CATransaction.begin(); CATransaction.setDisableActions(true)

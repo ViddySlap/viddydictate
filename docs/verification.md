@@ -568,3 +568,7 @@ the press restores the pre-wiggle padded geometry, and exit restores anchorPoint
 transform and frame to their pre-Move values (accounting for an
 intentional committed panel translation). Verify normal hover resize and capture exclusion on
 macOS 26/27.
+Round 24 M1: toggle Reduce Motion between Move entry and deferred startup in both directions;
+verify the startup's single sample selects either a 2 pt accent border without rotation or
+repeating rotation with the ordinary 1 pt border. Cancel before startup: the stale epoch applies
+neither cue, and Move exit leaves a 0 pt border. MAC-PENDING.
