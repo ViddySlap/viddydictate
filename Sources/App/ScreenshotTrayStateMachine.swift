@@ -17,7 +17,7 @@ enum ScreenshotTrayStateMachine {
         var screen: ScreenID?
         var valid = true
         var hasImage = true
-        // Assigned on adoption, Show latest or a live duration edit outside Move.
+        // Assigned on adoption, hidden Show latest or a live duration edit outside Move.
         // Relayout and Move never change it.
         var presentedDuration: TimeInterval = 0
     }
@@ -139,6 +139,8 @@ enum ScreenshotTrayStateMachine {
             hide()
         }
         func retire() {
+            s.reloadSerial += 1; s.reloading = nil
+            s.hoverSerial += 1; s.hoverRequested = false
             if let id = s.displayed?.id { effects.append(.retire(id)) }
             s.displayed = nil; s.visible = false; s.enlarged = false
             cancelExpiry(); hide()
@@ -179,10 +181,12 @@ enum ScreenshotTrayStateMachine {
                 return
             }
             if item.hasImage {
+                let wasVisible = s.visible
                 let presentedDuration = s.duration
-                s.displayed?.presentedDuration = presentedDuration
+                if !wasVisible { s.displayed?.presentedDuration = presentedDuration }
                 s.visible = true; present()
-                if !s.enlarged { startExpiry() }
+                // Base Show latest gate: presenting a visible item is a relayout.
+                if !wasVisible { startExpiry() }
             } else {
                 s.reloadSerial += 1; s.reloading = s.reloadSerial
                 effects.append(.reload(item.id, s.reloadSerial))
@@ -205,7 +209,7 @@ enum ScreenshotTrayStateMachine {
             }
             if s.displayed?.valid == false, s.reloading == nil { retire() }
             if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
-            if s.deferredShrink || s.enlarged && s.deferredLayout {
+            if s.deferredShrink {
                 s.enlarged = false; s.deferredShrink = false
                 if s.visible { startExpiry() }
             }
@@ -302,7 +306,7 @@ enum ScreenshotTrayStateMachine {
         case let .expiryFired(token):
             if case let .running(live, deadline) = s.lifetime, live == token {
                 if deadline > now { effects.append(.startExpiry(token, deadline - now)) }
-                else if s.move == nil || s.move?.phase == .ending, !s.enlarged, !s.holds.contains(.externalDrag) { expire() }
+                else if s.move == nil || s.move?.phase == .ending, !s.enlarged { expire() }
             }
         case .hoverEntered:
             if s.move != nil { armIdle(); break }
@@ -329,14 +333,18 @@ enum ScreenshotTrayStateMachine {
             // than watcher failures observed while decoding was outstanding.
             s.displayed?.valid = true
             s.displayed?.hasImage = hasImage
-            // Decode failure is not identity failure. Keep Show latest retryable.
-            if !hasImage { s.deferredLatest = false; expire(); break }
+            // Base Show latest retires on decode failure as well as identity
+            // failure. A fresh identity check cannot supply missing pixels.
+            if !hasImage { s.deferredLatest = false; retire(); break }
             // A newly established hold can defer completion just like the initial request.
             s.deferredLatest = true; flush()
         case let .settingsChanged(enabled, duration, hover):
             let switchedOff = s.enabled && !enabled
             let durationChanged = s.duration != max(0, duration)
             s.enabled = enabled; s.duration = max(0, duration); s.hoverEnabled = hover
+            // Disabling hover cancels callbacks even if it is reenabled before
+            // their delay elapses. A fresh entry must arm a fresh token.
+            if !hover { s.hoverSerial += 1; s.hoverRequested = false }
             if switchedOff {
                 s.deferredLatest = false
                 endMove(restore: false)

@@ -28,6 +28,7 @@ final class ScreenshotTrayController {
     private var outsideGlobal: Any?
     private var dropCandidate: (UUID, ScreenshotTrayModel.CustomPoint)?
     private var presentedRestFrame: NSRect?
+    private var presentedEnlarged = false
     private var moveRestSize = ScreenshotTrayModel.Size(width:72,height:72)
     private var spaceObserver: NSObjectProtocol?
     private var screenObserver: NSObjectProtocol?
@@ -138,8 +139,9 @@ final class ScreenshotTrayController {
             presentedRestFrame=self.frame(item,on:screen,enlarged:false)
             if panel.displayedItemID == id {
                 // Relayout/hover preserves the canvas's close-button and click state.
-                panel.resize(frame:frame,animated:machine.enlarged); panel.orderFrontRegardless()
+                panel.resize(frame:frame,animated:machine.enlarged || presentedEnlarged); panel.orderFrontRegardless()
             } else { panel.show(image:image,target:item.target,frame:frame,isRecording:item.isRecording) }
+            presentedEnlarged=machine.enlarged
         case .hideTile:
             panel.orderOut(nil)
             if !machine.visible { panel.clearDisplay() }

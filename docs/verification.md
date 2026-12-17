@@ -521,7 +521,7 @@ build, signed install, permission change, or live-app test was performed in this
 | M35 | MAC-PENDING | Disable before delayed single click fires; no file opens. Disabled sync resets panel interactions and invalidates click generation. |
 | M36 | MAC-PENDING | Leave Cancel move menu open after releasing right button; common-mode idle timer cancels Move and menu at 15 seconds. Held physical mouse button postpones cancellation. |
 | M37 | MAC-PENDING | Enter Move while left button already down; inherited drag/up cannot move or commit; fresh down establishes anchors. |
-| M38 | MAC-PENDING | Ordinary press and open menu past deadline hide on time (base has no menu guard); Move, enlargement and active external drag pause expiry. Linux revised M38 passes. |
+| M38 | MAC-PENDING | Ordinary press, open menu and active external drag past deadline hide on time (base has no gesture guard); Move and enlargement pause expiry. Expiring a preview does not cancel the active copy session or its captured cleanup evidence. Linux revised M38 passes. |
 | M39 | MAC-PENDING | Enable watcher during disabled neutral placement; first install and initial scan preserve placement. |
 | M40 | MAC-PENDING | Repeated unreadable listing updates status without cancelling neutral placement. |
 | S7 | MAC-PENDING | Relative controller lifetimes use systemUptime; early callback rearms remaining interval in Linux case. |
@@ -532,7 +532,7 @@ build, signed install, permission change, or live-app test was performed in this
 | M42 | MAC-PENDING | Capture in A, disable, choose B, enable; qualifying older-birth arrival in B is admitted. Verify folder status and interactions reset. |
 | M43 | MAC-PENDING | Fail listing of established directory: ordinary capture retires even with indefinite duration; neutral placement remains. |
 | M44 | MAC-PENDING | Disable/re-enable during external copy drag of old unchanged capture with cleanup enabled; late completion cannot trash original. |
-| M47 common-mode visible deadlines | MAC-PENDING | On macOS 26 and 27, open the ordinary thumbnail menu before its five-second deadline and leave it tracking: expiry hides on time. Repeat with hover enlargement/shrink deadlines and Move's 15-second idle deadline; Move and active external drag still pause expiry per reducer. Expiry and hover one-shots now register in common modes; idle already did. Remaining dispatch delays gate file clicks, cleanup or staging-cache removal, not visible deadlines. |
+| M47 common-mode visible deadlines | MAC-PENDING | On macOS 26 and 27, open the ordinary thumbnail menu before its five-second deadline and leave it tracking: expiry hides on time. Repeat with hover enlargement/shrink deadlines and Move's 15-second idle deadline; only Move and enlargement pause expiry. An active external drag continues with its captured copy after preview expiry. Expiry and hover one-shots now register in common modes; idle already did. Remaining dispatch delays gate file clicks, cleanup or staging-cache removal, not visible deadlines. |
 | Round 11 Move hover simplification | MAC-PENDING | macOS 26/27: enlarge a finite thumbnail, enter Move; shrink immediately, ignore hover throughout. Drop inside with deferred mouse-up (M52): still pointer stays small until leave/reenter. Esc while holding (M53): paused lifetime starts at Esc using the presented-item duration; a running deadline survives unchanged or expires at Esc when elapsed; release never starts or extends either lifetime. Repeat outside cancellation/timeout; pending arrival retains its own full lifetime. |
 
 | Round 14 duration case | Status | Required evidence on macOS 26 and 27 |
@@ -543,7 +543,7 @@ build, signed install, permission change, or live-app test was performed in this
 
 | Round 15 duration case | Status | Required evidence on macOS 26 and 27 |
 |---|---|---|
-| M60 / S11 | MAC-PENDING | Infinite item: edit to five seconds during Move, Esc, Move again, Esc; same item stays visible without a deadline. Ten-second item: edit to infinite during Move; exit keeps its original deadline across subsequent Moves; after hover pauses expiry, exit or shrink restarts the item’s ten seconds; a new arrival or Show latest uses the current preference when presented. Paused five-second item survives six seconds in Move and starts five seconds at exit. |
+| M60 / S11 | MAC-PENDING | Infinite item: edit to five seconds during Move, Esc, Move again, Esc; same item stays visible without a deadline. Ten-second item: edit to infinite during Move; exit keeps its original deadline across subsequent Moves; after hover pauses expiry, exit or shrink restarts the item’s ten seconds. A new arrival or Show latest of a hidden item uses the current preference when presented; Show latest of an already visible item preserves its lifetime (M62). Paused five-second item survives six seconds in Move and starts five seconds at exit. |
 
 | Round 16 live duration case | Status | Required evidence on macOS 26 and 27 |
 |---|---|---|

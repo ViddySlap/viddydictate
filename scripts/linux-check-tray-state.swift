@@ -246,9 +246,9 @@ enum TrayStateMachineChecks {
             check(!menu.state.visible,"base menu has no expiry guard")
             var drag=Run(); drag.arrive(); drag.send(.holdBegan(.press)); drag.send(.holdBegan(.externalDrag))
             drag.send(.expiryFired(drag.state.expirySerial),at:6)
-            check(drag.state.visible,"active external drag pauses expiry")
+            check(!drag.state.visible,"base expiry also hides during active external drag")
             drag.send(.holdEnded(.press)); drag.send(.holdEnded(.externalDrag))
-            check(!drag.state.visible,"external drag release applies elapsed deadline")
+            check(!drag.state.visible,"external drag release cannot revive expired preview")
             var move=Run(); move.arrive(); move.move(); move.send(.expiryFired(move.state.expirySerial),at:6)
             check(move.state.visible,"Move pauses expiry"); move.finish()
             check(!move.state.visible,"Move exit applies elapsed deadline")
@@ -386,14 +386,14 @@ enum TrayStateMachineChecks {
             r.send(.reloadCompleted(a,token,valid:true))
             check(r.state.displayed?.valid == true && r.state.rendered == a, "fresh reload restores thumbnail and availability")
         }
-        sequence("M50 fresh identity supersedes older decode failure") { r in
+        sequence("M50 fresh identity cannot replace failed decoded pixels") { r in
             r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:6)
             r.send(.showLatest); let token=r.state.reloadSerial
             r.send(.validity(a,false)); r.send(.validity(a,true))
             r.send(.reloadCompleted(a,token,valid:true,hasImage:false))
-            check(r.state.displayed?.valid == true && r.state.rendered == nil, "failed decode retains verified identity for retry")
+            check(r.state.displayed == nil && r.state.rendered == nil, "base failed decode retires even with freshly verified identity")
             r.send(.showLatest)
-            check(r.effects.contains(.reload(a,r.state.reloadSerial)), "Show latest can retry decoding")
+            check(!r.effects.contains(.reload(a,r.state.reloadSerial)), "retired failed decode cannot reload stale metadata")
         }
         sequence("S8 failed identity withdraws idle and held panel") { _ in
             for hold: M.Hold? in [nil, .press, .menu] {
@@ -533,7 +533,7 @@ enum TrayStateMachineChecks {
             r.send(.hoverElapsed(r.state.hoverSerial), at:5)
             check(r.state.lifetime == .none, "hover shrink also uses presented duration")
             r.send(.showLatest, at:6)
-            check(r.state.displayed?.presentedDuration == 5 && r.state.lifetime == .running(token:r.state.expirySerial,deadline:11), "Show latest presents using current preference")
+            check(r.state.displayed?.presentedDuration == 0 && r.state.lifetime == .none, "M62 visible Show latest retains the presented lifetime")
         }
         sequence("M60 finite item retains ten seconds; new arrival uses infinite") { r in
             r = Run(duration:10); r.arrive(); r.move()
@@ -589,6 +589,88 @@ enum TrayStateMachineChecks {
             check(r.state.enlarged && r.state.lifetime == .paused && r.state.displayed?.presentedDuration == 5, "edit preserves enlargement pause")
             r.send(.hoverExited); r.send(.hoverElapsed(r.state.hoverSerial), at:3)
             check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:8), "shrink starts edited full duration")
+        }
+        sequence("M62 ten-second capture t=0, Show latest t=8, expiry t=10") { r in
+            r = Run(duration:10); r.arrive()
+            let lifetime = r.state.lifetime, token = r.state.expirySerial
+            r.send(.showLatest, at:8)
+            check(r.state.lifetime == lifetime && !r.effects.contains(.cancelExpiry), "visible Show latest preserves t=10 deadline and token")
+            for action in [M.Action.layoutRequested, .positionChanged(custom:nil), .placementChanged(custom:nil), .displaysChanged([1,2],main:1,custom:nil)] {
+                r.send(action, at:9)
+                check(r.state.lifetime == lifetime, "every visible relayout preserves deadline")
+            }
+            r.send(.expiryFired(token), at:10)
+            check(!r.state.visible && r.state.displayed?.hasImage == false, "expires at t=10, not t=18")
+            r.send(.showLatest, at:11); let reload = r.state.reloadSerial
+            r.send(.reloadCompleted(a,reload,valid:true), at:12)
+            check(r.state.visible && r.state.lifetime == .running(token:r.state.expirySerial,deadline:22), "hidden reload begins one full lifetime on presentation")
+        }
+        sequence("M63 hover off/on invalidates pre-toggle 150ms callback") { r in
+            r = Run(duration:10); r.arrive(); r.send(.hoverEntered, at:1)
+            let stale = r.state.hoverSerial, lifetime = r.state.lifetime
+            check(r.effects.contains(.resumeHover(stale,0.15)), "entry arms 150ms callback")
+            r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:1.05)
+            r.send(.settingsChanged(enabled:true,duration:10,hover:true), at:1.10)
+            r.send(.hoverElapsed(stale), at:1.15)
+            check(!r.state.enlarged && r.state.lifetime == lifetime && r.effects.isEmpty, "pre-toggle callback cannot enlarge or pause deadline")
+            r.send(.hoverExited, at:2); let exit = r.state.hoverSerial
+            check(r.effects.contains(.resumeHover(exit,0.2)), "exit arms 200ms callback")
+            r.send(.hoverEntered, at:3); let fresh = r.state.hoverSerial
+            r.send(.hoverElapsed(exit), at:3.01)
+            check(!r.state.enlarged, "stale exit cannot affect fresh entry")
+            r.send(.hoverElapsed(fresh), at:3.15)
+            check(r.state.enlarged && r.state.lifetime == .paused, "fresh entry may enlarge")
+        }
+        sequence("BP1 arrival replacement invalidates expiry, hover and reload") { r in
+            r.arrive(); let expiry = r.state.expirySerial
+            r.send(.hoverEntered); let hover = r.state.hoverSerial
+            r.arrive(b)
+            let lifetime = r.state.lifetime
+            r.send(.expiryFired(expiry), at:6); r.send(.hoverElapsed(hover))
+            check(r.state.displayed?.id == b && r.state.visible && !r.state.enlarged && r.state.lifetime == lifetime, "old expiry/hover cannot mutate replacement")
+            r.send(.expiryFired(r.state.expirySerial), at:6); r.send(.showLatest)
+            let reload = r.state.reloadSerial
+            r.send(.arrival(.init(id:a,screen:1)), at:7)
+            r.send(.reloadCompleted(b,reload,valid:true), at:8)
+            check(r.state.rendered == a && r.state.displayed?.presentedDuration == 5, "old reload cannot replace arrival")
+        }
+        sequence("BP2 dismissal and stop invalidate all item callbacks") { r in
+            for action in [M.Action.dismiss, .folderChanged, .watchingDisabled, .listingFailed] {
+                r = Run(); r.arrive(); r.send(.hoverEntered)
+                let hover = r.state.hoverSerial, expiry = r.state.expirySerial
+                r.send(.expiryFired(expiry), at:5); r.send(.showLatest)
+                let reload = r.state.reloadSerial
+                r.send(action, at:6)
+                check(r.state.displayed == nil && r.state.reloading == nil && r.effects.contains(.cancelExpiry), "retirement cancels expiry and reload")
+                check(r.state.hoverSerial != hover && !r.state.hoverRequested, "retirement invalidates hover")
+                r.send(.expiryFired(expiry)); r.send(.hoverElapsed(hover)); r.send(.reloadCompleted(a,reload,valid:true))
+                check(r.state.displayed == nil && !r.state.visible && r.effects.isEmpty, "callbacks after retirement are inert")
+            }
+        }
+        sequence("BP3 enlarged position and Space relayout preserve paused lifetime") { r in
+            r.arrive(); r.enlarge()
+            for action in [M.Action.positionChanged(custom:2), .placementChanged(custom:1), .layoutRequested, .showLatest] {
+                r.send(action, at:1)
+                check(r.state.enlarged && r.state.lifetime == .paused, "ordinary relayout keeps base enlargement and pause")
+            }
+            r.send(.hoverExited, at:2); let hover = r.state.hoverSerial
+            check(r.effects.contains(.resumeHover(hover,0.2)), "shrink waits 200ms")
+            r.send(.hoverElapsed(hover), at:2.2)
+            check(!r.state.enlarged && r.state.lifetime == .running(token:r.state.expirySerial,deadline:7.2), "shrink starts a full duration once")
+            let lifetime = r.state.lifetime
+            r.send(.hoverElapsed(hover), at:3)
+            check(r.state.lifetime == lifetime, "replayed shrink never restarts expiry")
+        }
+        sequence("BP4 hover disable shrinks once; invalid latest retires") { r in
+            r.arrive(); r.enlarge(); let stale = r.state.hoverSerial
+            r.send(.settingsChanged(enabled:true,duration:5,hover:false), at:2)
+            let lifetime = r.state.lifetime
+            check(!r.state.enlarged && lifetime == .running(token:r.state.expirySerial,deadline:7), "hover off starts full duration from shrink")
+            r.send(.hoverElapsed(stale), at:3)
+            r.send(.settingsChanged(enabled:true,duration:5,hover:false), at:4)
+            check(r.state.lifetime == lifetime, "repeated off notification never restarts expiry")
+            r.send(.validity(a,false)); r.send(.showLatest)
+            check(r.state.displayed == nil && r.state.reloading == nil && !r.state.visible, "invalid Show latest retires")
         }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
