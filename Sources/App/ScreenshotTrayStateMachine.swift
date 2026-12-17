@@ -47,8 +47,6 @@ enum ScreenshotTrayStateMachine {
         var enlarged = false
         var pointerInside = false
         var hoverSuppressed = false
-        // An entry or elapsed entry callback actually blocked by an interaction hold.
-        var hoverRequested = false
         var deferredLayout = false
         var deferredLatest = false
         var deferredShrink = false
@@ -136,12 +134,12 @@ enum ScreenshotTrayStateMachine {
         func expire() {
             cancelExpiry(); s.visible = false; s.enlarged = false
             s.displayed?.hasImage = false
-            s.hoverSerial += 1; s.hoverRequested = false
+            s.hoverSerial += 1
             hide()
         }
         func retire() {
             s.reloadSerial += 1; s.reloading = nil
-            s.hoverSerial += 1; s.hoverRequested = false
+            s.hoverSerial += 1
             if let id = s.displayed?.id { effects.append(.retire(id)) }
             s.displayed = nil; s.visible = false; s.enlarged = false
             cancelExpiry(); hide()
@@ -170,11 +168,7 @@ enum ScreenshotTrayStateMachine {
         }
         func requestHover() {
             s.hoverSerial += 1
-            guard s.hoverEnabled, !s.hoverSuppressed, s.move == nil, s.visible else { return }
-            if s.pointerInside, !s.holds.isEmpty {
-                s.hoverRequested = true
-                return
-            }
+            guard s.holds.isEmpty, s.hoverEnabled, !s.hoverSuppressed, s.move == nil, s.visible else { return }
             effects.append(.resumeHover(s.hoverSerial, s.pointerInside ? 0.15 : 0.2))
         }
         func latest() {
@@ -182,7 +176,7 @@ enum ScreenshotTrayStateMachine {
             guard s.move == nil, s.holds.isEmpty else { s.deferredLatest = true; return }
             s.deferredLatest = false
             guard let item = s.displayed, item.valid else {
-                if s.reloading == nil { retire() }
+                retire()
                 return
             }
             if item.hasImage {
@@ -221,10 +215,6 @@ enum ScreenshotTrayStateMachine {
             s.deferredLayout = false
             if s.deferredLatest { latest() }
             else if s.visible { present() }
-            if s.hoverRequested {
-                s.hoverRequested = false
-                if s.pointerInside { requestHover() }
-            }
         }
         switch event.action {
         case let .arrival(item):
@@ -232,15 +222,11 @@ enum ScreenshotTrayStateMachine {
             // Never change action/geometry authority while any captured gesture owns it.
             if let pending = s.pending { effects.append(.retire(pending.id)) }
             s.pending = item
-            // A replacement deferred under the pointer also defers enlargement;
-            // adoption invalidates the old item's entry callback.
-            if !s.holds.isEmpty, s.pointerInside, s.hoverEnabled, !s.hoverSuppressed, s.move == nil {
-                s.hoverRequested = true
-            }
             flush()
         case let .holdBegan(kind):
             s.holds.insert(kind)
-            // A press alone is not a hover entry. Preserve any already armed timer.
+            // Every hold cancels armed hover; release never resumes it.
+            s.hoverSerial += 1
             if s.move != nil { effects.append(.stopWiggle); armIdle() }
         case let .holdEnded(kind):
             s.holds.remove(kind)
@@ -276,7 +262,7 @@ enum ScreenshotTrayStateMachine {
             guard s.move == nil, !s.screens.isEmpty, !s.holds.contains(.externalDrag) else { break }
             s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin)
             s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
-            s.hoverRequested = false; s.hoverSuppressed = true
+            s.hoverSuppressed = true
             // Shrink now; a paused lifetime starts only at exit.
             s.enlarged = false; s.deferredShrink = false
             effects += [.invalidateWork, .beginMove(origin), .startWiggle]
@@ -318,20 +304,15 @@ enum ScreenshotTrayStateMachine {
             }
         case .hoverEntered:
             if s.move != nil { armIdle(); break }
+            guard s.holds.isEmpty else { break }
             s.pointerInside = true; requestHover()
         case .hoverExited:
-            s.pointerInside = false; s.hoverRequested = false
+            s.pointerInside = false
             if s.move == nil { s.hoverSuppressed = false }
             effects.append(.stopWiggle)
             if s.move != nil { armIdle() } else { requestHover() }
         case let .hoverElapsed(token):
-            guard token == s.hoverSerial, s.move == nil, s.hoverEnabled, !s.hoverSuppressed else { break }
-            if !s.holds.isEmpty {
-                s.hoverRequested = s.pointerInside
-                // An entry callback cannot erase a queued topology-recovery shrink.
-                s.deferredShrink = s.deferredShrink || (!s.pointerInside && s.enlarged)
-                break
-            }
+            guard s.holds.isEmpty, token == s.hoverSerial, s.move == nil, s.hoverEnabled, !s.hoverSuppressed else { break }
             if s.pointerInside, s.visible, s.displayed?.valid == true, !s.enlarged, !s.screens.isEmpty {
                 cancelExpiry(); s.lifetime = .paused; s.enlarged = true; present()
             } else if !s.pointerInside, s.enlarged {
@@ -357,7 +338,7 @@ enum ScreenshotTrayStateMachine {
             s.enabled = enabled; s.duration = max(0, duration); s.hoverEnabled = hover
             // Disabling hover cancels callbacks even if it is reenabled before
             // their delay elapses. A fresh entry must arm a fresh token.
-            if !hover { s.hoverSerial += 1; s.hoverRequested = false }
+            if !hover { s.hoverSerial += 1 }
             if switchedOff {
                 s.deferredLatest = false
                 endMove(restore: false)
@@ -378,7 +359,7 @@ enum ScreenshotTrayStateMachine {
             if !hover && s.enlarged { s.deferredShrink = true; flush() }
         case .watchingDisabled:
             s.holds.removeAll(); s.deferredLayout = false
-            s.deferredLatest = false; s.hoverRequested = false; s.deferredShrink = false
+            s.deferredLatest = false; s.deferredShrink = false
             s.reloadSerial += 1; s.reloading = nil
             // Placement with no watcher is allowed while disabled. Real captures
             // and their gestures belong to the session being stopped.
@@ -397,7 +378,7 @@ enum ScreenshotTrayStateMachine {
                 retire()
             }
         case .folderChanged:
-            s.deferredLatest = false; s.hoverRequested = false
+            s.deferredLatest = false
             s.reloadSerial += 1; s.reloading = nil
             if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
             endMove(restore: false); retire()

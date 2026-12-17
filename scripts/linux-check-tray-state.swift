@@ -54,45 +54,49 @@ enum TrayStateMachineChecks {
             r.send(.displaysChanged([1], main:1, custom:nil), at:4)
             let lifetime = r.state.lifetime, hover = r.state.hoverSerial
             check(lifetime == .running(token:r.state.expirySerial,deadline:14), "recovery deadline is 14")
-            r.send(.holdBegan(.otherButton(2)), at:6)
-            r.send(.holdEnded(.otherButton(2)), at:7)
-            check(!r.state.enlarged && !r.state.hoverRequested && r.state.hoverSerial == hover && r.state.lifetime == lifetime, "middle press cannot manufacture entry")
-            r.send(.expiryFired(r.state.expirySerial), at:14)
+            r.send(.holdBegan(.otherButton(2)), at:6); r.send(.holdEnded(.otherButton(2)), at:7)
+            check(!r.state.enlarged && r.state.hoverSerial > hover && r.state.lifetime == lifetime, "middle press cannot manufacture entry"); r.send(.expiryFired(r.state.expirySerial), at:14)
             check(!r.state.visible, "recovered item expires at 14")
         }
-        sequence("M67b left press without entry does not enlarge") { r in
-            r.arrive(); let hover = r.state.hoverSerial, lifetime = r.state.lifetime
-            r.send(.holdBegan(.press), at:1); r.send(.holdEnded(.press), at:2)
-            check(r.state.hoverSerial == hover && !r.state.hoverRequested && !r.state.enlarged && r.state.lifetime == lifetime, "left press preserves rest lifetime")
+        sequence("M66 press cancels armed callback for every button") { r in
+            for hold in [M.Hold.press, .otherButton(1), .otherButton(2), .otherButton(3), .closeButton, .menu] {
+                r = Run(duration:10); r.arrive()
+                r.send(.hoverEntered, at:9.80); let hover = r.state.hoverSerial; r.send(.holdBegan(hold), at:9.81); r.send(.holdEnded(hold), at:9.90); r.send(.hoverElapsed(hover), at:9.95)
+            check(!r.state.enlarged && r.state.hoverSerial > hover, "press invalidates original callback")
+            }
         }
-        sequence("M66 original entry timer survives brief press") { r in
-            r = Run(duration:10); r.arrive()
-            r.send(.hoverEntered, at:9.80); let hover = r.state.hoverSerial
-            r.send(.holdBegan(.press), at:9.81); r.send(.holdEnded(.press), at:9.90)
-            check(r.state.hoverSerial == hover && !r.state.hoverRequested, "release preserves original callback")
-            r.send(.hoverElapsed(hover), at:9.95)
-            check(r.state.enlarged && r.state.lifetime == .paused, "original callback enlarges before expiry")
-        }
-        sequence("M67c entry during hold resumes once after release") { r in
+        sequence("M67c held entry ignored; fresh reentry waits 150ms") { r in
             r.arrive(); r.send(.holdBegan(.press), at:1)
-            r.send(.hoverEntered, at:2)
-            check(r.state.hoverRequested && r.effects.isEmpty, "held entry defers scheduling")
-            r.send(.holdEnded(.press), at:3); let hover = r.state.hoverSerial
-            check(r.effects.contains(.resumeHover(hover,0.15)) && !r.state.hoverRequested, "release schedules one blocked entry")
-            r.send(.holdEnded(.press), at:3.05)
-            check(r.state.hoverSerial == hover, "repeated release cannot replace timer")
-            r.send(.hoverElapsed(hover), at:3.15)
-            check(r.state.enlarged, "blocked entry enlarges after release delay")
+            let hover = r.state.hoverSerial
+            r.send(.hoverEntered, at:2); check(r.state.hoverSerial == hover && r.effects.isEmpty, "held entry ignored"); r.send(.holdEnded(.press), at:3); r.send(.hoverElapsed(hover), at:3.15)
+            check(!r.state.enlarged, "stationary release cannot enlarge"); r.send(.hoverExited, at:4); r.send(.hoverEntered, at:5)
+            check(!r.state.enlarged && r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)), "fresh entry arms 150ms delay"); r.send(.hoverElapsed(r.state.hoverSerial), at:5.15)
+            check(r.state.enlarged, "fresh entry enlarges after delay")
         }
         sequence("S64 held entry callback preserves recovery shrink") { r in
             r = Run(duration:10); r.arrive(); r.enlarge()
-            r.send(.hoverEntered, at:3); let hover = r.state.hoverSerial
-            r.send(.holdBegan(.press), at:3.01)
-            r.send(.displaysChanged([1], main:1, custom:nil), at:3.02)
-            r.send(.hoverElapsed(hover), at:3.15)
-            check(r.state.deferredShrink, "entry callback retains forced shrink")
-            r.send(.holdEnded(.press), at:4)
+            r.send(.hoverEntered, at:3); let hover = r.state.hoverSerial; r.send(.holdBegan(.press), at:3.01); r.send(.displaysChanged([1], main:1, custom:nil), at:3.02); r.send(.hoverElapsed(hover), at:3.15)
+            check(r.state.deferredShrink, "entry callback retains forced shrink"); r.send(.holdEnded(.press), at:4)
             check(!r.state.enlarged && !r.state.deferredShrink && r.state.lifetime == .running(token:r.state.expirySerial,deadline:14), "release shrinks and starts one duration")
+        }
+        sequence("M68 pre-recovery held entry cannot undo shrink") { r in
+            r = Run(duration:30); r.arrive(); r.enlarge(); let stale = r.state.hoverSerial
+            r.send(.holdBegan(.otherButton(2)), at:2); r.send(.hoverExited, at:3); r.send(.hoverEntered, at:5); r.send(.displaysChanged([1],main:1,custom:nil), at:6); r.send(.holdEnded(.otherButton(2)), at:8)
+            check(!r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)), "release schedules no old entry"); r.send(.hoverElapsed(stale), at:8.15)
+            check(!r.state.enlarged && r.state.lifetime == .running(token:r.state.expirySerial,deadline:38), "recovery deadline survives stationary release"); r.send(.expiryFired(r.state.expirySerial), at:38)
+            check(!r.state.visible, "expires at 38")
+        }
+        sequence("M69 invalid pending arrival preserves survivor deadline") { r in
+            r = Run(duration:30); r.arrive(); r.enlarge(); let stale = r.state.hoverSerial
+            r.send(.displaysChanged([1],main:1,custom:nil), at:3); r.send(.holdBegan(.otherButton(2)), at:4); r.now = 5; r.arrive(b); r.send(.validity(b,false), at:6); r.send(.holdEnded(.otherButton(2)), at:8)
+            check(r.state.displayed?.id == a && r.state.pending == nil, "invalid B discarded"); r.send(.hoverElapsed(stale), at:8.15)
+            check(!r.state.enlarged && r.state.lifetime == .running(token:r.state.expirySerial,deadline:33), "A keeps recovery deadline"); r.send(.expiryFired(r.state.expirySerial), at:33)
+            check(!r.state.visible, "expires at 33")
+        }
+        sequence("S65 invalid explicit latest cancels outstanding reload") { r in
+            r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:5); r.send(.showLatest); let token = r.state.reloadSerial; r.send(.validity(a,false)); r.send(.showLatest)
+            check(r.state.displayed == nil && r.state.reloading == nil, "invalid explicit request retires token and item"); r.send(.reloadCompleted(a,token,valid:true))
+            check(!r.state.visible && r.state.displayed == nil, "restored file cannot revive superseded reload")
         }
         sequence("M1 watcher-off placement") { r in
             r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.move(.settings(2))
@@ -176,7 +180,7 @@ enum TrayStateMachineChecks {
         sequence("M20 hover and latest cannot bypass hold") { r in
             r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.send(.displaysChanged([1,2],main:1,custom:2))
             r.send(.hoverElapsed(r.state.hoverSerial)); r.send(.showLatest)
-            check(r.state.deferredLatest && r.state.hoverRequested && !r.state.enlarged,"all deferred requests retained")
+            check(r.state.deferredLatest && !r.state.enlarged,"latest deferred, held hover ignored")
             r.send(.holdEnded(.press)); check(r.state.rendered == a && r.state.presentationScreen == 2,"release resolves latest layout")
         }
         sequence("M21 disable never restores deferred latest") { r in
@@ -214,11 +218,14 @@ enum TrayStateMachineChecks {
             r.send(.idleFired(r.state.idleSerial),at:31); check(r.state.move?.phase == .armed,"other button prevents timeout")
             r.send(.holdEnded(.otherButton(2))); r.send(.idleFired(r.state.idleSerial),at:47); check(r.state.move?.phase == .ending,"released idle ends")
         }
-        sequence("M28 ordinary held hover retries") { r in
-            r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.send(.hoverElapsed(r.state.hoverSerial))
-            check(r.state.hoverRequested,"elapsed hover retained"); r.send(.holdEnded(.press))
-            check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"stationary pointer retried")
-            r.send(.hoverElapsed(r.state.hoverSerial)); check(r.state.enlarged,"retry enlarges")
+        sequence("M28 held callback and release do not enlarge") { r in
+            r.arrive(); r.send(.hoverEntered); let hover = r.state.hoverSerial
+            r.send(.holdBegan(.press)); r.send(.hoverElapsed(hover))
+            check(r.effects.isEmpty, "held callback ignored"); r.send(.holdEnded(.press))
+            check(!r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)) && !r.state.enlarged, "release schedules no hover")
+            r.send(.hoverExited); r.send(.hoverEntered)
+            check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)), "fresh entry waits")
+            r.send(.hoverElapsed(r.state.hoverSerial)); check(r.state.enlarged, "fresh callback enlarges")
         }
         sequence("M29 fitted inverse small and large destinations") { _ in
             let size=ScreenshotTrayModel.Size(width:72,height:36)
@@ -426,7 +433,7 @@ enum TrayStateMachineChecks {
         sequence("M49 reload success supersedes watcher failure") { r in
             r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:6)
             r.send(.showLatest); let token=r.state.reloadSerial
-            r.send(.validity(a,false)); r.send(.layoutRequested); r.send(.showLatest)
+            r.send(.validity(a,false)); r.send(.layoutRequested)
             check(r.state.displayed?.id == a, "outstanding reload retains identity")
             r.send(.reloadCompleted(a,token,valid:true))
             check(r.state.displayed?.valid == true && r.state.rendered == a, "fresh reload restores thumbnail and availability")
@@ -484,9 +491,10 @@ enum TrayStateMachineChecks {
             r.send(.displaysChanged([],main:nil,custom:nil),at:1); r.send(.displaysChanged([1],main:1,custom:nil),at:2)
             check(r.state.lifetime == lifetime,"forced shrink starts once across reconnect")
         }
-        sequence("pending replacement preserves not-yet-elapsed hover request") { r in
+        sequence("pending replacement requires fresh hover entry") { r in
             r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.arrive(b)
-            r.send(.holdEnded(.press)); check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"old hover token replaced with retry for displayed pending")
+            r.send(.holdEnded(.press)); check(!r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)) && !r.state.enlarged,"replacement release does not retry hover")
+            r.send(.hoverExited); r.send(.hoverEntered); check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"replacement fresh entry waits 150ms")
         }
         sequence("M51 exit geometry and adoption share one identity observation") { r in
             for first in [false, true] {
@@ -509,7 +517,7 @@ enum TrayStateMachineChecks {
         }
         sequence("M52 drop with deferred press release keeps stationary hover suppressed") { r in
             r.arrive(); r.enlarge(); r.move()
-            r.send(.hoverEntered); check(!r.state.hoverRequested && !r.state.enlarged, "Move ignores hover entry")
+            r.send(.hoverEntered); check(!r.state.enlarged, "Move ignores hover entry")
             r.send(.holdBegan(.press)); r.send(.moveDropped(ok:true)); r.send(.moveEnded)
             check(r.state.rendered == nil, "deferred press blocks restoration")
             r.send(.holdEnded(.press)); r.enlarge()
@@ -687,7 +695,7 @@ enum TrayStateMachineChecks {
                 let reload = r.state.reloadSerial
                 r.send(action, at:6)
                 check(r.state.displayed == nil && r.state.reloading == nil && r.effects.contains(.cancelExpiry), "retirement cancels expiry and reload")
-                check(r.state.hoverSerial != hover && !r.state.hoverRequested, "retirement invalidates hover")
+                check(r.state.hoverSerial != hover, "retirement invalidates hover")
                 r.send(.expiryFired(expiry)); r.send(.hoverElapsed(hover)); r.send(.reloadCompleted(a,reload,valid:true))
                 check(r.state.displayed == nil && !r.state.visible && r.effects.isEmpty, "callbacks after retirement are inert")
             }

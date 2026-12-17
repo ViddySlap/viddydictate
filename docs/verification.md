@@ -424,7 +424,7 @@ and effects. The controller retains image/file payloads and performs effects thr
 a serialized event queue, including synchronous Settings callbacks. The panel reports
 press/menu/close/other-button/file-gesture holds and keeps only local gesture geometry.
 Displayed and pending items, running/paused expiry, move phase, screen availability,
-hover retry, reload tokens, idle tokens and deferred layout/latest requests belong to
+hover callbacks, reload tokens, idle tokens and deferred layout/latest requests belong to
 the reducer. Ordinary arrivals under a hold join the pending lane; their lifetime
 starts when adopted, keeping the visible frame and captured action target together.
 
@@ -474,7 +474,7 @@ implementation, not a Foundation-test claim.
 | M25 | `M25 menu Move uses displayed A with pending B` — `scripts/linux-check-tray-state.swift:156` |
 | M26 | `M26 every button stops wiggle` — `scripts/linux-check-tray-state.swift:162` |
 | M27 | `M27 entry activity and held other-button idle` — `scripts/linux-check-tray-state.swift:165` |
-| M28 | `M28 ordinary held hover retries` — `scripts/linux-check-tray-state.swift:171` |
+| M28 | `M28 held callback and release do not enlarge` — `scripts/linux-check-tray-state.swift:171` |
 | M29 | `M29 fitted inverse small and large destinations` — `scripts/linux-check-tray-state.swift:177` |
 | M30 | `M30 unrelated settings while already disabled` — `scripts/linux-check-tray-state.swift:190` |
 | M31 | `M31 repeated move lifecycle hint ownership` — `scripts/linux-check-tray-state.swift:194` |
@@ -492,7 +492,7 @@ implementation, not a Foundation-test claim.
 | SDK build and public callers | MAC-PENDING | Build with the Mac SDK and SELFTEST; verify `placementStatus`, `trayPlacementStatus`, `VDScreenshotTrayMoveStatus`, `showTraySettings()`, `startTrayMove(on:)` and `placeTrayNow(on:)` integrations. Linux parse does not typecheck AppKit. |
 | M1–M7 controls and entry lanes | MAC-PENDING | Watcher-off Position/Place/Reset; Settings screen versus visible thumbnail screen and saved Custom; real image/recording survives entry; Dock-band ownership; pinned-display hover limit; retained failure/fallback; tray-card scroll. |
 | M8–M11 / M17–M23 topology and lifetime | MAC-PENDING | Unplug arrival versus pinned display during menu/press/close tracking; expired corner Show latest remains on fallback; enlarged Move entry shrinks without starting expiry; exit starts one presented-item duration; zero screens during enlargement, new admission and pending-move exit; reconnect after full duration must not renew expired previews. Repeat notifications and expiry-boundary exits. |
-| M12–M16 / M26–M28 input delivery | MAC-PENDING | Outside clicks of every button reach their target and cancel; cursor transitions; leave then hover reentry after outside cancellation; deletion while moving becomes neutral; exit/right/middle/button-4 stop wiggle; pointer entry resets idle; simultaneous other buttons prevent timeout until all release; stationary held hover retries. |
+| M12–M16 / M26–M28 input delivery | MAC-PENDING | Outside clicks of every button reach their target and cancel; cursor transitions; leave then hover reentry after outside cancellation; deletion while moving becomes neutral; exit/right/middle/button-4 stop wiggle; pointer entry resets idle; simultaneous other buttons prevent timeout until all release; held entries/callbacks are ignored; release stays small, then leave/reenter waits 0.15 seconds before enlarging (addendum 3). |
 | M24 / M25 pending ownership | MAC-PENDING | Menu on A; admit differently shaped B on another screen; wait beyond duration; choose Move before closing menu. A owns frame/actions/validation until exit, B receives a full lifetime when adopted. Delete A while moving; neutral tile until exit. |
 | M29 destination geometry | MAC-PENDING | Drag a source-constrained thumbnail to a larger display and a 72×36 thumbnail to a 36×100 synthetic/accessible safe region; committed origin matches drop after rest-size fitting. Ownership uses full display frame; normalization uses visibleFrame. |
 | M30 / S4 settings during placement | MAC-PENDING | Begin neutral placement while already disabled; unrelated settings preserve it without starting watcher. True-to-false cancels. Folder changes discard old-folder pending/latest without an intermediate presentation or availability publication. |
@@ -548,3 +548,6 @@ build, signed install, permission change, or live-app test was performed in this
 | Round 16 live duration case | Status | Required evidence on macOS 26 and 27 |
 |---|---|---|
 | M61a–e | MAC-PENDING | Outside Move, ten seconds edited to infinite at t=2 survives t=10; infinite edited to five seconds at t=2 expires at t=7 (full duration from edit). Same duration notifications do nothing. Edits during armed/dragging/ending Move leave shown item and carried duration unchanged. After Move ends, actual edits apply again and update the carried duration for later Moves. Enlarged live edits keep expiry paused until shrink. |
+
+| Round 20 addendum 3 / M66–M69 / S64 | MAC-PENDING | macOS 26/27: every button press cancels armed hover. Enter during hold, release, stay still: no enlargement. Leave/reenter after release: enlarge only after 0.15 s. M68: 30-second enlarged Lower right on main; middle hold t=2, leave t=3, rest-frame enter t=5, unplug other display t=6, release t=8: shrink, stay small at t=8.15, expire t=38. M69: recover enlarged A t=3, middle hold t=4, B arrives t=5 and leaves folder t=6, release t=8: discard B, stay small at t=8.15, A expires t=33. S64 queued recovery shrink survives ignored hover. Move hover suppression remains unchanged. |
+| Round 20 S65 | MAC-PENDING | Start hidden Show latest reload; second explicit request finds invalid file: retire item/token. Restoring file before old completion cannot present it. Watcher-only invalidity still permits fresh completion validation. |
