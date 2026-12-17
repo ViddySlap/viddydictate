@@ -303,3 +303,26 @@ positive glow rows and the negative control. The supplied Mac run's two known
 | Round 3 M1: In Automatic mode, watch A with a latest item, change the macOS capture location to B, and open Appearance before the next watcher tick: Folder row, Choose panel starting directory, and Open screenshots folder all use A; Show latest still targets A. Leave Appearance open through adoption: the existing status notification refreshes the row to B, Choose and Open use B, A's latest retires, and B gets a fresh baseline. Repeat with a symlink retarget. Disabled tray shows the configured destination; invalid custom path shows the configured value and invalid status, and Open does nothing. AppKit controller/watcher timing requires a Mac. | MAC-PENDING |
 | Round 3 S1: Replace the watched directory with a regular file, then invoke Open screenshots folder both before and after the next watcher tick. No file opens. The unreadable status appears and the tray stays idle. NSWorkspace action requires a Mac. | MAC-PENDING |
 | Remove the selected directory or replace it with a file: Can't read the screenshots folder appears and the tray stays idle without watching Desktop. | MAC-PENDING |
+
+### Slice 10 Move/Custom foundation (partial implementation)
+
+Hover enlargement now defaults **off** for every untouched preference; saved true/false values
+survive registration, Reset audio defaults, and Reset position. Enable hover explicitly before
+running existing enlargement timing cases. Custom storage uses version 1 UUID-keyed normalized
+records and last-display identity. Audio reset retains these keys; position reset alone clears
+them and selects Lower right. The controller and Settings card do not yet expose Custom or Move.
+The following rows describe required acceptance work, not implemented behavior claims.
+
+| Move/Custom acceptance case | State | Required observation on macOS 26 and 27 |
+|---|---|---|
+| Context menu and Settings navigation | MAC-PENDING | Existing file action order; Move tray, four corners plus Custom, Tray settings, Dismiss; active file drag prevents move entry. No Dock option. |
+| Move presentation | MAC-PENDING | Rest-size outline, neutral tile without file actions, separate non-hit label; three 180 ms wiggles ±1.5°/2 pt returning to zero; Reduce Motion steady; stop on press/exit. |
+| One-shot movement | MAC-PENDING | 4 pt threshold; pointer delta moves window; click stays armed; one validated drop selects Custom once; no file staging, clipboard or cleanup. |
+| Cancellation and monitors | MAC-PENDING | Esc priority, outside click delivered normally including app windows, Cancel move menu, 15 s idle reset on activity, no timeout while held; disable/quit/folder retirement/topology cancels and removes monitors/animations. |
+| Drop failure | MAC-PENDING | Unresolvable UUID restores selection/map and reports “Couldn't remember that spot”; no guessed identity. |
+| Entry display | MAC-PENDING | First thumbnail entry starts at its current rest frame/display; empty Custom from card starts on Settings display; saved Custom uses saved or main/first fallback. |
+| Lifetime and concurrency | MAC-PENDING | Hover/click/dismiss/cleanup suppressed in move; latest pending admitted arrival only; invalid pending resumes valid current with original deadline; expired current expires; neither valid retires tile. Invalidated reload cannot replace preview; Show latest defers and revalidates. |
+| Display recovery | MAC-PENDING | Live Custom falls back to CG main then first and returns on reconnect without saving fallback; corners retain temporary display through Show latest; no screens hides; mirrored areas deduplicated. |
+| Relayout expiry and hover | MAC-PENDING | Running deadline unchanged; enlarged forced shrink starts one duration only; Custom hover centers/clamps and returns exactly to rest; hover requires leave/reenter after drop. |
+| Settings card | MAC-PENDING | Position includes Custom; Place and Reset; reset disabled without records; visible hover toggle/hint and failure status; measured card does not overlap later controls and page fits 760 pt. Placement while disabled does not start watcher or request folder access. |
+| Normal gestures and permissions | MAC-PENDING | Image/recording drags and cleanup unchanged after exit; capture exclusion retained; no focus theft or new permissions; outside click/timeout remains usable without global Esc permissions. |

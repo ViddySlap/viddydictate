@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 #if canImport(Darwin)
 import Darwin
 #else
@@ -170,9 +171,11 @@ enum ScreenshotTrayModel {
     }
     static func remainingLifetime(deadline: Date, now: Date) -> TimeInterval { max(0,deadline.timeIntervalSince(now)) }
     static func placement(size: Size, visible: Rect, corner: Corner, inset: Double = 16) -> Rect {
-        let x = corner == .lowerLeft || corner == .upperLeft ? visible.x + inset : visible.x + visible.width - size.width - inset
-        let y = corner == .lowerLeft || corner == .lowerRight ? visible.y + inset : visible.y + visible.height - size.height - inset
-        return Rect(x: min(max(x, visible.x), visible.x + visible.width - size.width), y: min(max(y, visible.y), visible.y + visible.height - size.height), width: size.width, height: size.height)
+        let point = CustomPoint(u: corner == .lowerLeft || corner == .upperLeft ? 0 : 1,
+                                v: corner == .lowerLeft || corner == .lowerRight ? 0 : 1)
+        let area = customArea(size: size, visible: visible)
+        let fit = fitted(size, in: area)
+        return Rect(x: area.x + point.u * max(0, area.width - fit.width), y: area.y + point.v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
     }
     static func displayIndex(pointer: Rect, frames: [Rect]) -> Int { frames.indices.min { distance(pointer, frames[$0]) < distance(pointer, frames[$1]) } ?? 0 }
     private static func distance(_ a: Rect, _ b: Rect) -> Double { let dx = max(b.x-a.x-a.width, a.x-b.x-b.width, 0); let dy = max(b.y-a.y-a.height, a.y-b.y-b.height, 0); return dx*dx+dy*dy }
@@ -185,5 +188,107 @@ enum ScreenshotTrayModel {
     }
     static func expiryIsCurrent(itemID: UUID, expectedID: UUID, token: UUID, expectedToken: UUID) -> Bool {
         itemID == expectedID && token == expectedToken
+    }
+}
+
+// Desktop coordinates are points; persistent identity is independent of screen names.
+extension ScreenshotTrayModel {
+    enum Position: String, CaseIterable { case lowerRight, lowerLeft, upperRight, upperLeft, custom }
+    static func position(_ raw: String) -> Position { Position(rawValue: raw) ?? .lowerRight }
+    struct CustomPoint: Equatable {
+        let u: Double
+        let v: Double
+        var valid: Bool { u.isFinite && v.isFinite && (0...1).contains(u) && (0...1).contains(v) }
+    }
+    struct CustomLocations: Equatable {
+        var displays: [UUID: CustomPoint] = [:]
+        var lastDisplay: UUID?
+        init(displays: [UUID: CustomPoint] = [:], lastDisplay: UUID? = nil) {
+            self.displays = displays.filter { $0.value.valid }
+            self.lastDisplay = lastDisplay
+        }
+        init(payload: Any?, lastDisplay: String) {
+            self.init()
+            guard let map = payload as? [String: Any],
+                  let version = map["version"] as? NSNumber, version.doubleValue == 1,
+                  CFGetTypeID(version) != CFBooleanGetTypeID(),
+                  let records = map["displays"] as? [String: Any] else { return }
+            for (key, value) in records {
+                guard let id = UUID(uuidString: key), let record = value as? [String: Any],
+                      let u = record["u"] as? NSNumber, let v = record["v"] as? NSNumber,
+                      CFGetTypeID(u) != CFBooleanGetTypeID(), CFGetTypeID(v) != CFBooleanGetTypeID() else { continue }
+                let point = CustomPoint(u: u.doubleValue, v: v.doubleValue)
+                if point.valid { displays[id] = point }
+            }
+            if let id = UUID(uuidString: lastDisplay), displays[id] != nil { self.lastDisplay = id }
+        }
+        var payload: [String: Any] {
+            guard !displays.isEmpty else { return [:] }
+            return ["version": 1, "displays": Dictionary(uniqueKeysWithValues: displays.map {
+                ($0.key.uuidString, ["u": $0.value.u, "v": $0.value.v])
+            })]
+        }
+        // A failed candidate has no mutation, including to the last-display selection.
+        mutating func commit(display: UUID?, point: CustomPoint) -> Bool {
+            guard let display, point.valid else { return false }
+            displays[display] = point
+            lastDisplay = display
+            return true
+        }
+    }
+    struct Display {
+        let identity: UUID?
+        let visible: Rect
+        let isMain: Bool
+    }
+    struct CustomPlacement {
+        let displayIndex: Int
+        let frame: Rect
+        let isFallback: Bool
+    }
+    static func safeArea(_ visible: Rect, inset: Double = 16) -> Rect {
+        let margin = min(max(0, inset), max(0, visible.width) / 2, max(0, visible.height) / 2)
+        return Rect(x: visible.x + margin, y: visible.y + margin,
+                    width: max(0, visible.width - 2 * margin), height: max(0, visible.height - 2 * margin))
+    }
+    static func fitted(_ size: Size, in visible: Rect) -> Size {
+        guard size.width > 0, size.height > 0 else { return Size(width: 0, height: 0) }
+        let scale = min(1, max(0, visible.width) / size.width, max(0, visible.height) / size.height)
+        return Size(width: size.width * scale, height: size.height * scale)
+    }
+    // Reduce margin before reducing the thumbnail.
+    static func customArea(size: Size, visible: Rect) -> Rect {
+        let margin = min(16, max(0, (visible.width - size.width) / 2), max(0, (visible.height - size.height) / 2))
+        return safeArea(visible, inset: margin)
+    }
+    static func customFrame(size: Size, visible: Rect, point: CustomPoint) -> Rect {
+        let area = customArea(size: size, visible: visible), fit = fitted(size, in: area)
+        let u = point.u.isFinite ? min(1, max(0, point.u)) : 0
+        let v = point.v.isFinite ? min(1, max(0, point.v)) : 0
+        return Rect(x: area.x + u * max(0, area.width - fit.width), y: area.y + v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
+    }
+    static func inverseDrop(rest: Rect, visible: Rect, display: UUID?) -> CustomPoint? {
+        guard display != nil, [rest.x, rest.y, rest.width, rest.height, visible.x, visible.y, visible.width, visible.height].allSatisfy({ $0.isFinite }),
+              rest.width >= 0, rest.height >= 0, visible.width >= 0, visible.height >= 0 else { return nil }
+        let area = customArea(size: Size(width: rest.width, height: rest.height), visible: visible)
+        let dx = max(0, area.width - rest.width), dy = max(0, area.height - rest.height)
+        return CustomPoint(u: dx > 0 ? min(1, max(0, (rest.x - area.x) / dx)) : 0,
+                           v: dy > 0 ? min(1, max(0, (rest.y - area.y) / dy)) : 0)
+    }
+    static func dropDisplay(rest: Rect, pointer: Rect, displays: [Display]) -> Int? {
+        let cx = rest.x + rest.width / 2, cy = rest.y + rest.height / 2
+        if let index = displays.firstIndex(where: { cx >= $0.visible.x && cx <= $0.visible.x + $0.visible.width && cy >= $0.visible.y && cy <= $0.visible.y + $0.visible.height }) { return index }
+        let areas = displays.map { screen in
+            max(0, min(rest.x + rest.width, screen.visible.x + screen.visible.width) - max(rest.x, screen.visible.x)) *
+            max(0, min(rest.y + rest.height, screen.visible.y + screen.visible.height) - max(rest.y, screen.visible.y))
+        }
+        if let index = areas.indices.max(by: { areas[$0] < areas[$1] }), areas[index] > 0 { return index }
+        return displays.firstIndex { pointer.x >= $0.visible.x && pointer.x <= $0.visible.x + $0.visible.width && pointer.y >= $0.visible.y && pointer.y <= $0.visible.y + $0.visible.height }
+    }
+    static func customPlacement(size: Size, locations: CustomLocations, displays: [Display]) -> CustomPlacement? {
+        guard let id = locations.lastDisplay, let point = locations.displays[id], !displays.isEmpty else { return nil }
+        let saved = displays.firstIndex { $0.identity == id }
+        let index = saved ?? displays.firstIndex { $0.isMain } ?? 0
+        return CustomPlacement(displayIndex: index, frame: customFrame(size: size, visible: displays[index].visible, point: point), isFallback: saved == nil)
     }
 }

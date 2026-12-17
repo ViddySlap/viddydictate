@@ -107,6 +107,8 @@ enum Settings {
         static let screenshotTrayDurationSeconds = "screenshotTrayDurationSeconds"
         static let screenshotTrayFolderPath = "screenshotTrayFolderPath"
         static let screenshotTrayCorner = "screenshotTrayCorner"
+        static let screenshotTrayCustomPositions = "screenshotTrayCustomPositions"
+        static let screenshotTrayCustomDisplayUUID = "screenshotTrayCustomDisplayUUID"
         static let screenshotTrayHoverEnlarge = "screenshotTrayHoverEnlarge"
         static let screenshotTrayCleanup = "screenshotTrayCleanup"
         // Provider onboarding (Public V1 spec W4). Records that a text provider has been signed in at least
@@ -208,7 +210,9 @@ enum Settings {
         static let screenshotTrayDurationSeconds = 60
         static let screenshotTrayFolderPath = ""
         static let screenshotTrayCorner = "lowerRight"
-        static let screenshotTrayHoverEnlarge = true
+        static let screenshotTrayCustomPositions: [String: Any] = [:]
+        static let screenshotTrayCustomDisplayUUID = ""
+        static let screenshotTrayHoverEnlarge = false
         static let screenshotTrayCleanup = false
         static let providerOnboardingSatisfied = false   // a fresh install has never had a provider
         static let featureTourSeen = false               // a fresh install has not seen the tour
@@ -290,6 +294,8 @@ enum Settings {
             K.screenshotTrayDurationSeconds: Defaults.screenshotTrayDurationSeconds,
             K.screenshotTrayFolderPath: Defaults.screenshotTrayFolderPath,
             K.screenshotTrayCorner: Defaults.screenshotTrayCorner,
+            K.screenshotTrayCustomPositions: Defaults.screenshotTrayCustomPositions,
+            K.screenshotTrayCustomDisplayUUID: Defaults.screenshotTrayCustomDisplayUUID,
             K.screenshotTrayHoverEnlarge: Defaults.screenshotTrayHoverEnlarge,
             K.screenshotTrayCleanup: Defaults.screenshotTrayCleanup,
             K.providerOnboardingSatisfied: Defaults.providerOnboardingSatisfied,
@@ -600,7 +606,31 @@ enum Settings {
         set { d.set(ScreenshotTrayModel.duration(newValue), forKey: K.screenshotTrayDurationSeconds); notify() }
     }
     static var screenshotTrayFolderPath: String { get { d.string(forKey: K.screenshotTrayFolderPath) ?? Defaults.screenshotTrayFolderPath } set { d.set(newValue, forKey: K.screenshotTrayFolderPath); notify() } }
-    static var screenshotTrayCorner: String { get { ScreenshotTrayModel.corner(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.corner(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
+    static var screenshotTrayCorner: String { get { ScreenshotTrayModel.position(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.position(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
+    static var screenshotTrayCustomLocations: ScreenshotTrayModel.CustomLocations {
+        get { ScreenshotTrayModel.CustomLocations(payload: d.dictionary(forKey: K.screenshotTrayCustomPositions), lastDisplay: d.string(forKey: K.screenshotTrayCustomDisplayUUID) ?? "") }
+        set {
+            d.set(newValue.payload, forKey: K.screenshotTrayCustomPositions)
+            d.set(newValue.lastDisplay?.uuidString ?? "", forKey: K.screenshotTrayCustomDisplayUUID)
+            notify()
+        }
+    }
+    // Call on the UI serialization context. Publish only the complete tuple.
+    @discardableResult static func commitScreenshotTrayPosition(display: UUID?, point: ScreenshotTrayModel.CustomPoint) -> Bool {
+        var locations = screenshotTrayCustomLocations
+        guard locations.commit(display: display, point: point) else { return false }
+        d.set(locations.payload, forKey: K.screenshotTrayCustomPositions)
+        d.set(locations.lastDisplay!.uuidString, forKey: K.screenshotTrayCustomDisplayUUID)
+        d.set("custom", forKey: K.screenshotTrayCorner)
+        notify()
+        return true
+    }
+    static func resetScreenshotTrayPosition() {
+        d.set(Defaults.screenshotTrayCustomPositions, forKey: K.screenshotTrayCustomPositions)
+        d.set(Defaults.screenshotTrayCustomDisplayUUID, forKey: K.screenshotTrayCustomDisplayUUID)
+        d.set(Defaults.screenshotTrayCorner, forKey: K.screenshotTrayCorner)
+        notify()
+    }
     static var screenshotTrayHoverEnlarge: Bool { get { d.bool(forKey: K.screenshotTrayHoverEnlarge) } set { d.set(newValue, forKey: K.screenshotTrayHoverEnlarge); notify() } }
     static var screenshotTrayCleanup: Bool { get { d.bool(forKey: K.screenshotTrayCleanup) } set { d.set(newValue, forKey: K.screenshotTrayCleanup); notify() } }
 
@@ -780,13 +810,13 @@ enum Settings {
         }
     }
 
-    static func resetToDefaults() {
-        d.set(Defaults.screenshotTrayFolderPath, forKey: K.screenshotTrayFolderPath)
-        d.set(Defaults.sensitivity, forKey: K.sensitivity)
-        d.set(Defaults.gain, forKey: K.gain)
-        d.set(Defaults.reactivity, forKey: K.reactivity)
-        d.set(Defaults.reduceRepeats, forKey: K.reduceRepeats)
-        d.set(Defaults.retainDictationAudio, forKey: K.retainDictationAudio)
+    static func resetToDefaults(_ defaults: UserDefaults = d) {
+        defaults.set(Defaults.screenshotTrayFolderPath, forKey: K.screenshotTrayFolderPath)
+        defaults.set(Defaults.sensitivity, forKey: K.sensitivity)
+        defaults.set(Defaults.gain, forKey: K.gain)
+        defaults.set(Defaults.reactivity, forKey: K.reactivity)
+        defaults.set(Defaults.reduceRepeats, forKey: K.reduceRepeats)
+        defaults.set(Defaults.retainDictationAudio, forKey: K.retainDictationAudio)
         notify()
     }
 

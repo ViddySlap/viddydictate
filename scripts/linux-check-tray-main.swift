@@ -2,6 +2,60 @@ import Foundation
 import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
+// Slice 10: persistent placement is pure and never saves temporary fallback screens.
+let displayA = UUID(), displayB = UUID()
+let safe = ScreenshotTrayModel.Rect(x: -1200, y: -500, width: 1000, height: 800)
+let restSize = ScreenshotTrayModel.Size(width: 72, height: 36)
+var locations = ScreenshotTrayModel.CustomLocations()
+check(locations.commit(display: displayA, point: .init(u: 0.25, v: 0.75)), "custom commit")
+let prior = locations
+check(!locations.commit(display: nil, point: .init(u: 0, v: 0)) && locations == prior, "unresolvable drop preserves tuple")
+for bad in [Double.nan, Double.infinity, -0.1, 1.1] {
+    check(!locations.commit(display: displayB, point: .init(u: bad, v: 0.5)) && locations == prior, "invalid drop preserves tuple")
+}
+let frame = ScreenshotTrayModel.customFrame(size: restSize, visible: safe, point: .init(u: 0.25, v: 0.75))
+let inverse = ScreenshotTrayModel.inverseDrop(rest: frame, visible: safe, display: displayA)!
+check(abs(inverse.u - 0.25) < 0.000001 && abs(inverse.v - 0.75) < 0.000001, "negative desktop inverse roundtrip")
+check(ScreenshotTrayModel.inverseDrop(rest: frame, visible: safe, display: nil) == nil, "no guessed drop identity")
+let tiny = ScreenshotTrayModel.Rect(x: 0, y: 0, width: 10, height: 5)
+let tinyFrame = ScreenshotTrayModel.customFrame(size: restSize, visible: tiny, point: .init(u: 1, v: 1))
+check(tinyFrame.width == 10 && tinyFrame.height == 5, "tiny display scales after margin reduction")
+check(ScreenshotTrayModel.inverseDrop(rest: tinyFrame, visible: tiny, display: displayA) == .init(u: 0, v: 0), "zero travel both axes")
+let oneAxis = ScreenshotTrayModel.Rect(x: 0, y: 0, width: 72, height: 800)
+let oneFrame = ScreenshotTrayModel.customFrame(size: restSize, visible: oneAxis, point: .init(u: 1, v: 0.5))
+check(ScreenshotTrayModel.inverseDrop(rest: oneFrame, visible: oneAxis, display: displayA) == .init(u: 0, v: 0.5), "zero travel independent axis")
+let outside = ScreenshotTrayModel.Rect(x: -99999, y: 99999, width: 72, height: 36)
+check(ScreenshotTrayModel.inverseDrop(rest: outside, visible: safe, display: displayA) == .init(u: 0, v: 1), "drop clamps")
+let screens: [ScreenshotTrayModel.Display] = [.init(identity: displayB, visible: safe, isMain: false), .init(identity: nil, visible: safe, isMain: true)]
+check(ScreenshotTrayModel.customPlacement(size: restSize, locations: locations, displays: screens)?.displayIndex == 1, "absent display prefers CG main even unresolved")
+check(ScreenshotTrayModel.customPlacement(size: restSize, locations: locations, displays: Array(screens.prefix(1)))?.displayIndex == 0, "main absent chooses first")
+check(ScreenshotTrayModel.customPlacement(size: restSize, locations: locations, displays: []) == nil, "no screens hides")
+let returned = screens + [.init(identity: displayA, visible: safe, isMain: false)]
+check(ScreenshotTrayModel.customPlacement(size: restSize, locations: locations, displays: returned)?.displayIndex == 2 && locations == prior, "reconnect restores without fallback writes")
+check(locations.commit(display: displayB, point: .init(u: 1, v: 0)) && locations.displays.count == 2 && locations.lastDisplay == displayB, "per display records retained")
+let decoded = ScreenshotTrayModel.CustomLocations(payload: locations.payload, lastDisplay: displayB.uuidString)
+check(decoded == locations, "property list roundtrip")
+check(ScreenshotTrayModel.CustomLocations(payload: ["version": 2, "displays": [:]], lastDisplay: displayA.uuidString).displays.isEmpty, "reject unknown schema")
+let mixed: [String: Any] = ["version": 1, "displays": [displayA.uuidString: ["u": 0.2, "v": 0.3], displayB.uuidString: ["u": Double.nan, "v": 0], "bad": ["u": 0, "v": 0]]]
+check(ScreenshotTrayModel.CustomLocations(payload: mixed, lastDisplay: displayA.uuidString).displays.count == 1, "skip invalid records preserve valid")
+check(ScreenshotTrayModel.position("custom") == .custom && ScreenshotTrayModel.position("dock") == .lowerRight && ScreenshotTrayModel.position("unknown") == .lowerRight, "position decoding excludes Dock slice")
+check(ScreenshotTrayModel.dropDisplay(rest: frame, pointer: frame, displays: screens) == 0, "drop center wins")
+let off = ScreenshotTrayModel.Rect(x: 10000, y: 10000, width: 72, height: 36)
+check(ScreenshotTrayModel.dropDisplay(rest: off, pointer: frame, displays: screens) == 0, "drop pointer fallback")
+check(ScreenshotTrayModel.dropDisplay(rest: off, pointer: off, displays: screens) == nil, "drop without any screen rejected")
+let edge = ScreenshotTrayModel.Rect(x: safe.x - 60, y: safe.y, width: 72, height: 36)
+check(ScreenshotTrayModel.dropDisplay(rest: edge, pointer: off, displays: screens) != nil, "drop intersection fallback")
+let hoverDefaults = UserDefaults(suiteName: "test.vdmove.linux")!
+hoverDefaults.removePersistentDomain(forName: "test.vdmove.linux")
+hoverDefaults.register(defaults: ["screenshotTrayHoverEnlarge": false])
+check(!hoverDefaults.bool(forKey: "screenshotTrayHoverEnlarge"), "untouched hover off")
+for explicit in [true, false] {
+    hoverDefaults.set(explicit, forKey: "screenshotTrayHoverEnlarge")
+    hoverDefaults.register(defaults: ["screenshotTrayHoverEnlarge": false])
+    check(hoverDefaults.bool(forKey: "screenshotTrayHoverEnlarge") == explicit, "explicit hover survives registration")
+}
+hoverDefaults.removePersistentDomain(forName: "test.vdmove.linux")
+
 // Exhaust the focus / Secure Input / Bullseye gates for equal, unequal and unknown PIDs.
 let pidPairs: [(Int32?, Int32?)] = [(42, 42), (42, 43), (nil, 42), (42, nil), (nil, nil)]
 for (start, now) in pidPairs {

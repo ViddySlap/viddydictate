@@ -34,6 +34,7 @@ enum SettingsDefaultsSelfTest {
         Settings.screenshotTrayFolderPath = "/synthetic/screenshots"
         reporter.record("screenshot tray custom folder persists", Settings.screenshotTrayFolderPath == "/synthetic/screenshots")
         Settings.screenshotTrayFolderPath = originalTrayFolder
+        checkTrayPositionDefaults(reporter)
         checkLocalModelSettings(reporter)
         checkBundleIdentifierMigration(reporter)
         checkLiveViewCleanup(reporter)
@@ -46,6 +47,45 @@ enum SettingsDefaultsSelfTest {
         print("\n=== RESULT ===")
         print(reporter.summaryLine(prefix: "Settings defaults"))
         return reporter.passed
+    }
+
+    private static func checkTrayPositionDefaults(_ reporter: SelfTestReporter) {
+        let oldHover = Settings.screenshotTrayHoverEnlarge
+        let oldLocations = Settings.screenshotTrayCustomLocations
+        let oldCorner = Settings.screenshotTrayCorner
+        defer {
+            Settings.screenshotTrayHoverEnlarge = oldHover
+            Settings.screenshotTrayCustomLocations = oldLocations
+            Settings.screenshotTrayCorner = oldCorner
+        }
+        let domain = "test.viddydictate.selftest.tray-position"
+        let defaults = UserDefaults(suiteName: domain)!
+        defaults.removePersistentDomain(forName: domain)
+        defer { defaults.removePersistentDomain(forName: domain) }
+        Settings.registerDefaults(defaults, migrate: false)
+        reporter.record("registered hover default is off", !defaults.bool(forKey: "screenshotTrayHoverEnlarge"))
+        for choice in [true, false] {
+            defaults.set(choice, forKey: "screenshotTrayHoverEnlarge")
+            defaults.set("custom", forKey: "screenshotTrayCorner")
+            defaults.set(["version": 1], forKey: "screenshotTrayCustomPositions")
+            defaults.set("saved-identity", forKey: "screenshotTrayCustomDisplayUUID")
+            Settings.registerDefaults(defaults, migrate: false)
+            Settings.resetToDefaults(defaults)
+            reporter.record("registration and audio reset preserve tray preferences",
+                defaults.bool(forKey: "screenshotTrayHoverEnlarge") == choice &&
+                defaults.string(forKey: "screenshotTrayCorner") == "custom" &&
+                defaults.string(forKey: "screenshotTrayCustomDisplayUUID") == "saved-identity" &&
+                defaults.dictionary(forKey: "screenshotTrayCustomPositions")?["version"] as? Int == 1)
+        }
+        for choice in [true, false] {
+            Settings.screenshotTrayHoverEnlarge = choice
+            let id = UUID()
+            reporter.record("validated custom commit", Settings.commitScreenshotTrayPosition(display: id, point: .init(u: 0.2, v: 0.8)))
+            let saved = Settings.screenshotTrayCustomLocations
+            reporter.record("failed drop leaves saved location", !Settings.commitScreenshotTrayPosition(display: nil, point: .init(u: 0, v: 0)) && Settings.screenshotTrayCustomLocations == saved)
+            Settings.resetScreenshotTrayPosition()
+            reporter.record("position reset clears only position", Settings.screenshotTrayCustomLocations.displays.isEmpty && Settings.screenshotTrayCorner == "lowerRight" && Settings.screenshotTrayHoverEnlarge == choice)
+        }
     }
 
     private static func checkLocalModelSettings(_ reporter: SelfTestReporter) {
