@@ -49,6 +49,20 @@ enum TrayStateMachineChecks {
             var run = Run(); body(&run); count += 1
             print("PASS tray sequence \(name)")
         }
+        sequence("WIGGLE1 entry, pointer crossings, first grab, release and exit") { r in
+            r.arrive(); r.send(.moveRequested(.thumbnail))
+            check(r.effects.filter { $0 == .startWiggle }.count == 1, "entry starts once")
+            r.send(.moveReady); check(!r.effects.contains(.startWiggle), "ready does not restart")
+            for action in [M.Action.hoverExited, .hoverEntered] {
+                r.send(action); check(!r.effects.contains(.stopWiggle), "crossing keeps wiggle")
+            }
+            r.send(.holdBegan(.press)); check(r.effects.contains(.stopWiggle), "first grab stops")
+            for action in [M.Action.holdEnded(.press), .hoverExited, .hoverEntered, .holdBegan(.press), .holdEnded(.press)] {
+                r.send(action); check(!r.effects.contains(.startWiggle), "never restart after grab")
+            }
+            r.send(.moveCancelled(restore:true)); check(r.effects.contains(.stopWiggle), "exit stops")
+            r.send(.moveEnded)
+        }
         sequence("M67 recovery followed by middle press preserves expiry") { r in
             r = Run(duration:10); r.arrive(); r.enlarge()
             r.send(.displaysChanged([1], main:1, custom:nil), at:4)
@@ -162,7 +176,8 @@ enum TrayStateMachineChecks {
             r.finish(); check(r.state.displayed == nil,"invalid item retired on exit")
         }
         sequence("M16 exit stops wiggle") { r in
-            r.move(); r.send(.hoverExited); check(r.effects.contains(.stopWiggle),"pointer exit cancels animation")
+            r.move(); r.send(.hoverExited); check(!r.effects.contains(.stopWiggle),"addendum 4: pointer exit keeps animation")
+            r.send(.moveCancelled(restore:true)); check(r.effects.contains(.stopWiggle),"session exit cancels animation"); r.send(.moveEnded)
         }
         sequence("M17 close-button tracking freeze") { r in
             r.arrive(screen:2); r.send(.holdBegan(.closeButton)); r.send(.displaysChanged([1],main:1,custom:nil))
@@ -210,7 +225,7 @@ enum TrayStateMachineChecks {
             r.send(.holdEnded(.menu)); r.finish(); check(r.state.rendered == b,"newest B on exit")
         }
         sequence("M26 every button stops wiggle") { r in
-            r.move(); for hold in [M.Hold.menu,.otherButton(2),.press] { r.send(.holdBegan(hold)); check(r.effects.contains(.stopWiggle),"all buttons stop wiggle"); r.send(.holdEnded(hold)) }
+            for hold in [M.Hold.menu,.otherButton(2),.press] { r = Run(); r.move(); r.send(.holdBegan(hold)); check(r.effects.contains(.stopWiggle),"all buttons stop wiggle"); r.send(.holdEnded(hold)) }
         }
         sequence("M27 entry activity and held other-button idle") { r in
             r.move(); let old=r.state.idleSerial; r.send(.hoverEntered,at:14.9)

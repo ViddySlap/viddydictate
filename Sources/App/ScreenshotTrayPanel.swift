@@ -14,8 +14,38 @@ final class ScreenshotTrayPanel: NSPanel {
     var externalDrag: Bool { canvas.externalDrag }
     var displayedItemID: UUID? { canvas.displayedItemID }
     private var hint: NSPanel?
+    private var moving = false
+    private var wiggleEpoch = 0
+    private let moveMargin: CGFloat = 4
+    private var marginMonitor: Any?
+    private var marginGlobal: Any?
+    // All placement and persistence use this unpadded tile rectangle.
+    var tileFrame: NSRect { moving ? frame.insetBy(dx:moveMargin,dy:moveMargin) : frame }
+    private func updateMarginHitTesting() {
+        ignoresMouseEvents = moving && !canvas.movePressHeld && !tileFrame.contains(NSEvent.mouseLocation)
+    }
+    private func layoutCanvas() {
+        canvas.frame = NSRect(origin:.zero,size:frame.size).insetBy(dx:moving ? moveMargin : 0,dy:moving ? moveMargin : 0)
+    }
     func setMoving(_ moving: Bool) {
+        let tile = tileFrame
+        stopWiggle()
+        self.moving = moving
         canvas.setMoving(moving)
+        super.setFrame(moving ? tile.insetBy(dx:-moveMargin,dy:-moveMargin) : tile,display:true)
+        layoutCanvas()
+        if let marginMonitor { NSEvent.removeMonitor(marginMonitor) }
+        if let marginGlobal { NSEvent.removeMonitor(marginGlobal) }
+        marginMonitor=nil; marginGlobal=nil
+        ignoresMouseEvents=false
+        if moving {
+            let mask: NSEvent.EventTypeMask = [.mouseMoved,.leftMouseUp,.rightMouseUp,.otherMouseUp]
+            marginMonitor=NSEvent.addLocalMonitorForEvents(matching:mask) { [weak self] event in
+                self?.updateMarginHitTesting(); return event
+            }
+            marginGlobal=NSEvent.addGlobalMonitorForEvents(matching:mask) { [weak self] _ in self?.updateMarginHitTesting() }
+            updateMarginHitTesting()
+        }
         // A child must be detached, not just ordered out, before releasing it (S6).
         if let hint { removeChildWindow(hint); hint.orderOut(nil) }
         hint=nil
@@ -27,16 +57,27 @@ final class ScreenshotTrayPanel: NSPanel {
             positionHint()
         }
     }
-    func startWiggle() { canvas.startWiggle() }
-    func stopWiggle() { canvas.stopWiggle() }
+    func startWiggle() {
+        wiggleEpoch += 1
+        let epoch=wiggleEpoch
+        // The default run-loop mode waits for menu tracking to unwind.
+        RunLoop.main.perform(inModes:[.default]) { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.wiggleEpoch == epoch, self.moving, self.isVisible else { return }
+                self.layoutCanvas(); self.canvas.startWiggle()
+            }
+        }
+    }
+    func stopWiggle() { wiggleEpoch += 1; canvas.stopWiggle() }
     override func setFrame(_ frameRect:NSRect,display flag:Bool) {
-        super.setFrame(frameRect,display:flag); positionHint()
+        super.setFrame(frameRect,display:flag); layoutCanvas(); positionHint()
     }
     override func setFrameOrigin(_ point:NSPoint) {
         super.setFrameOrigin(point); positionHint()
     }
     private func positionHint() {
         guard let hint else { return }
+        let frame=tileFrame
         let screens=NSScreen.screens
         let center=NSPoint(x:frame.midX,y:frame.midY)
         let screen=screens.first(where:{ $0.frame.contains(center) }) ?? screens.max(by:{
@@ -54,9 +95,15 @@ final class ScreenshotTrayPanel: NSPanel {
         isFloatingPanel=true; level = .floating; collectionBehavior=[.canJoinAllSpaces,.ignoresCycle]
         isOpaque=false; backgroundColor = .clear; hasShadow=true; hidesOnDeactivate=false
         isMovableByWindowBackground=false; becomesKeyOnlyIfNeeded=true
-        canvas.autoresizingMask=[.width,.height]
-        contentView=canvas
+        // Reuse the registered panel; the backing view only supplies transparent overflow.
+        let backing=NSView(frame:canvas.frame)
+        backing.wantsLayer=true; backing.layer?.masksToBounds=false
+        backing.addSubview(canvas); contentView=backing
         CaptureExclusion.register(self)
+    }
+    deinit {
+        if let marginMonitor { NSEvent.removeMonitor(marginMonitor) }
+        if let marginGlobal { NSEvent.removeMonitor(marginGlobal) }
     }
     required init?(coder:NSCoder) { fatalError() }
     override var canBecomeKey: Bool { false }
@@ -84,13 +131,18 @@ private final class TrayInteractiveView: NSView {
     var externalDrag=false
     private var pressed=false
     private var moving=false
+    var movePressHeld: Bool { pressed }
     private var trackingMenu: NSMenu?
     private var moveOrigin=NSPoint.zero
     private var movePointer=NSPoint.zero
     func setMoving(_ value: Bool) {
         resetInteractions(); pressed=false; dragStarted=false; movePointer = .zero; moveOrigin = .zero; moving=value;
         if !value { trackingMenu?.cancelTracking() }; closeButton.isHidden=true
-        wantsLayer=true; layer?.borderWidth=value ? 1 : 0; layer?.borderColor=NSColor.labelColor.cgColor
+        wantsLayer=true
+        let reduceMotion=NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        layer?.borderWidth=value ? (reduceMotion ? 2 : 1) : 0
+        layer?.borderColor=(reduceMotion ? NSColor.controlAccentColor : NSColor.labelColor).cgColor
+        alphaValue=1
         stopWiggle()
         needsDisplay=true; window?.invalidateCursorRects(for:self)
     }
@@ -100,13 +152,20 @@ private final class TrayInteractiveView: NSView {
     }
     func startWiggle() {
         guard moving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard let layer else { return }
+        // Preserve the tile's frame while moving its rotation anchor to the center.
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        layer.anchorPoint=CGPoint(x:0.5,y:0.5)
+        layer.position=CGPoint(x:frame.midX,y:frame.midY)
+        CATransaction.commit()
         let turn=CAKeyframeAnimation(keyPath:"transform.rotation.z")
-        turn.values=[0,Double.pi/120,-Double.pi/120,0]; turn.duration=0.18; turn.repeatCount=3
-        let slide=CAKeyframeAnimation(keyPath:"transform.translation.x")
-        slide.values=[0,2,-2,0]; slide.duration=0.18; slide.repeatCount=3
-        layer?.add(turn,forKey:"moveTurn"); layer?.add(slide,forKey:"moveSlide")
+        let angle=2.5 * Double.pi / 180
+        turn.values=[0,angle,0,-angle,0]; turn.duration=0.25
+        turn.repeatCount = .infinity
+        layer.add(turn,forKey:"moveTurn")
     }
-    func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn"); layer?.removeAnimation(forKey:"moveSlide") }
+    func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn") }
+
     override func resetCursorRects() { if moving { addCursorRect(bounds,cursor:pressed ? .closedHand : .openHand) } }
     override func mouseMoved(with event:NSEvent) { if moving { onMoveActivity?(false) } }
     private var gestureID: UUID?
@@ -169,10 +228,10 @@ private final class TrayInteractiveView: NSView {
         self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true
     }
     override func mouseEntered(with event:NSEvent) { if !moving { closeButton.isHidden=false }; onHover?(true) }
-    override func mouseExited(with event:NSEvent) { stopWiggle(); closeButton.isHidden=true; onHover?(false) }
+    override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
         pressed=true; onHoldChanged?(.press,true)
-        if moving { stopWiggle(); window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(false); return }
+        if moving { window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(false); return }
         invalidateGesture()
         guard let target else { return }
         gestureID=UUID()
@@ -214,12 +273,12 @@ private final class TrayInteractiveView: NSView {
         }
     }
     override func otherMouseDown(with event:NSEvent) {
-        stopWiggle(); onHoldChanged?(.otherButton(event.buttonNumber),true); onMoveActivity?(false)
+        onHoldChanged?(.otherButton(event.buttonNumber),true); onMoveActivity?(false)
     }
     override func otherMouseUp(with event:NSEvent) { onHoldChanged?(.otherButton(event.buttonNumber),false); onMoveActivity?(false) }
     override func otherMouseDragged(with event:NSEvent) { onMoveActivity?(false) }
     override func rightMouseDown(with event:NSEvent) {
-        stopWiggle(); onHoldChanged?(.menu,true)
+        onHoldChanged?(.menu,true)
         defer { onHoldChanged?(.menu,false) }
         invalidateGesture()
         clickSerial += 1; pendingClicks.removeAll(); clicks = .init()

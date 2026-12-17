@@ -176,7 +176,7 @@ final class ScreenshotTrayController {
             let timer=Timer(timeInterval:seconds,repeats:false) { [weak self] _ in
                 guard let self, self.machine.hoverSerial == token else { return }
                 self.validateItems()
-                let inside=self.panel.isVisible && self.panel.frame.contains(NSEvent.mouseLocation)
+                let inside=self.panel.isVisible && self.panel.tileFrame.contains(NSEvent.mouseLocation)
                 if inside != self.machine.pointerInside { self.send(inside ? .hoverEntered : .hoverExited) }
                 self.send(.hoverElapsed(token))
             }
@@ -392,7 +392,7 @@ final class ScreenshotTrayController {
     }
     private func dropMove() {
         guard machine.move != nil, machine.move?.phase != .ending else { return }
-        let rest=modelRect(panel.frame), pointer=NSEvent.mouseLocation, screens=availableScreens()
+        let rest=modelRect(panel.tileFrame), pointer=NSEvent.mouseLocation, screens=availableScreens()
         let index=ScreenshotTrayModel.dropDisplay(rest:rest,pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),displays:displays())
         dropCandidate=nil
         if let index, screens.indices.contains(index), let id=identity(screens[index]),

@@ -25,6 +25,7 @@ enum ScreenshotTrayStateMachine {
         let id: UInt64
         let origin: Origin
         var exited = false
+        var wiggleStopped = false
         var phase: MovePhase = .entering
         var restore = true
     }
@@ -227,7 +228,10 @@ enum ScreenshotTrayStateMachine {
             s.holds.insert(kind)
             // Every hold cancels armed hover; release never resumes it.
             s.hoverSerial += 1
-            if s.move != nil { effects.append(.stopWiggle); armIdle() }
+            if s.move != nil {
+                if s.move?.wiggleStopped == false { effects.append(.stopWiggle); s.move?.wiggleStopped = true }
+                armIdle()
+            }
         case let .holdEnded(kind):
             s.holds.remove(kind)
             // No callback observed or synthesized during the hold can become
@@ -319,7 +323,6 @@ enum ScreenshotTrayStateMachine {
         case .hoverExited:
             s.pointerInside = false
             if s.move == nil { s.hoverSuppressed = false }
-            effects.append(.stopWiggle)
             if s.move != nil { armIdle() } else { requestHover() }
         case let .hoverElapsed(token):
             guard s.holds.isEmpty, token == s.hoverSerial, s.move == nil, s.hoverEnabled, !s.hoverSuppressed else { break }
