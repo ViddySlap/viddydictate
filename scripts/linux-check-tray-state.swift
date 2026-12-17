@@ -377,6 +377,34 @@ enum TrayStateMachineChecks {
             r.send(.moveEnded(pointerInside:false))
             check(r.effects.contains(.retire(b)) && r.state.displayed?.id == a && r.state.lifetime == lifetime, "replacement cannot promote; original A resumes")
         }
+        sequence("M49 reload success supersedes watcher failure") { r in
+            r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:6)
+            r.send(.showLatest); let token=r.state.reloadSerial
+            r.send(.validity(a,false)); r.send(.layoutRequested); r.send(.showLatest)
+            check(r.state.displayed?.id == a, "outstanding reload retains identity")
+            r.send(.reloadCompleted(a,token,valid:true))
+            check(r.state.displayed?.valid == true && r.state.rendered == a, "fresh reload restores thumbnail and availability")
+        }
+        sequence("M50 fresh identity supersedes older decode failure") { r in
+            r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:6)
+            r.send(.showLatest); let token=r.state.reloadSerial
+            r.send(.validity(a,false)); r.send(.validity(a,true))
+            r.send(.reloadCompleted(a,token,valid:true,hasImage:false))
+            check(r.state.displayed?.valid == true && r.state.rendered == nil, "failed decode retains verified identity for retry")
+            r.send(.showLatest)
+            check(r.effects.contains(.reload(a,r.state.reloadSerial)), "Show latest can retry decoding")
+        }
+        sequence("S8 failed identity withdraws idle and held panel") { _ in
+            for hold: M.Hold? in [nil, .press, .menu] {
+                var r=Run(duration:0); r.arrive()
+                if let hold { r.send(.holdBegan(hold)) }
+                r.send(.validity(a,false))
+                check(r.state.rendered == nil && r.state.displayed?.valid != true && r.effects.contains(.hideTile), "failed identity hides panel and availability")
+                r.send(.validity(a,true))
+                if let hold { r.send(.holdEnded(hold)) }
+                check(r.state.rendered == a && r.state.displayed?.valid == true, "later identity success restores presentation")
+            }
+        }
         sequence("S7 early expiry callback rearms remaining monotonic interval") { r in
             r.arrive(); let token=r.state.expirySerial
             r.send(.expiryFired(token),at:3)
@@ -454,6 +482,22 @@ enum TrayStateMachineChecks {
                     .layoutRequested, .placementChanged(custom:nil), .positionChanged(custom:2)
                 ]
                 r.send(choices[Int(random(UInt64(choices.count)))])
+                // Probe every generated prefix without disturbing its continuation.
+                // A fresh success must erase earlier failure evidence before flush,
+                // and an invalidated reload failure must never retire that success.
+                if let id=r.state.displayed?.id {
+                    var probe=r
+                    probe.send(.validity(id,false)); probe.send(.validity(id,true))
+                    if probe.state.displayed?.id == id {
+                        probe.send(.reloadCompleted(id,0,valid:false))
+                        probe.send(.layoutRequested)
+                        if probe.state.displayed?.id == id {
+                            check(probe.state.displayed?.valid == true, "generated: later success survives older failure and flush")
+                        } else {
+                            check(!probe.effects.contains(.retire(id)), "generated: flush cannot retire a freshly verified item")
+                        }
+                    }
+                }
             }
         }
         print("PASS tray reducer: \(count) named sequences; \(exhaustive) exhaustive sequences (length 0...4, \(alphabet.count) events, two initial states); 2000 seeded sequences of 24 events")

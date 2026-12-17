@@ -69,7 +69,7 @@ enum ScreenshotTrayStateMachine {
         case pointerActivity, idleFired(UInt64, buttonsHeld: Bool = false)
         case expiryFired(UInt64)
         case hoverEntered, hoverExited, hoverElapsed(UInt64)
-        case showLatest, reloadCompleted(ItemID, UInt64, valid: Bool)
+        case showLatest, reloadCompleted(ItemID, UInt64, valid: Bool, hasImage: Bool = true)
         case settingsChanged(enabled: Bool, duration: TimeInterval, hover: Bool)
         case folderChanged, watchingDisabled, listingFailed, dismiss
         case validity(ItemID, Bool)
@@ -155,7 +155,10 @@ enum ScreenshotTrayStateMachine {
             guard s.enabled else { s.deferredLatest = false; return }
             guard s.move == nil, s.holds.isEmpty else { s.deferredLatest = true; return }
             s.deferredLatest = false
-            guard let item = s.displayed, item.valid else { retire(); return }
+            guard let item = s.displayed, item.valid else {
+                if s.reloading == nil { retire() }
+                return
+            }
             if item.hasImage {
                 let wasVisible = s.visible
                 s.visible = true; present()
@@ -176,7 +179,7 @@ enum ScreenshotTrayStateMachine {
                     startExpiry()
                 } else { effects.append(.retire(pending.id)) }
             }
-            if s.displayed?.valid == false { retire() }
+            if s.displayed?.valid == false, s.reloading == nil { retire() }
             if s.deferredShrink || s.enlarged && s.deferredLayout {
                 s.enlarged = false; s.deferredShrink = false
                 if s.visible { startExpiry() }
@@ -291,11 +294,16 @@ enum ScreenshotTrayStateMachine {
                 s.enlarged = false; startExpiry(); present()
             }
         case .showLatest: latest()
-        case let .reloadCompleted(id, token, valid):
+        case let .reloadCompleted(id, token, valid, hasImage):
             guard token == s.reloading, token == s.reloadSerial, s.displayed?.id == id, s.enabled else { break }
             s.reloading = nil
             if !valid { retire(); break }
-            s.displayed?.hasImage = true
+            // The completion carries a fresh main-thread identity check, newer
+            // than watcher failures observed while decoding was outstanding.
+            s.displayed?.valid = true
+            s.displayed?.hasImage = hasImage
+            // Decode failure is not identity failure. Keep Show latest retryable.
+            if !hasImage { s.deferredLatest = false; expire(); break }
             // A newly established hold can defer completion just like the initial request.
             s.deferredLatest = true; flush()
         case let .settingsChanged(enabled, duration, hover):
@@ -345,6 +353,14 @@ enum ScreenshotTrayStateMachine {
                 // a later successful check restores validity, as after listing failure.
                 if s.displayed?.id == id {
                     s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile)
+                }
+            } else if s.move == nil {
+                if !valid, s.displayed?.id == id {
+                    // Withdraw stale pixels immediately, even during a hold or
+                    // reload. Keep metadata until flush can settle ownership.
+                    hide()
+                } else if valid {
+                    flush()
                 }
             }
         }

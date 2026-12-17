@@ -241,9 +241,9 @@ final class ScreenshotTrayController {
             let image=decoded
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.generation==epoch,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
-                let valid=image != nil && self.valid(target)
+                let valid=self.valid(target)
                 if let image, valid { self.items[id]?.image=NSImage(cgImage:image,size:.zero) }
-                self.send(.reloadCompleted(id,token,valid:valid))
+                self.send(.reloadCompleted(id,token,valid:valid,hasImage:image != nil))
             }
         }
     }
