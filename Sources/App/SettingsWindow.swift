@@ -805,10 +805,8 @@ private final class AppearanceSettingsView: NSView {
         let refreshMoveStatus = { [weak moveStatus] in
             let summary = Self.trayPositionSummary()
             let status = (NSApp.delegate as? AppDelegate)?.trayPlacementStatus ?? ""
-            // The retained controller status can already be the healthy Custom summary.
-            // Keep distinct failure/fallback details alongside the saved-display summary.
-            let message = [summary, status == summary ? "" : status]
-                .filter { !$0.isEmpty }.joined(separator: " — ")
+            // Controller owns the complete failure/display/fallback sentence (S5).
+            let message = status.isEmpty ? summary : status
             moveStatus?.stringValue = message
             moveStatus?.toolTip = message
         }

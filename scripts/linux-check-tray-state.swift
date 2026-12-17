@@ -1,0 +1,280 @@
+import Foundation
+
+enum TrayStateMachineChecks {
+    typealias M = ScreenshotTrayStateMachine
+    static let a = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    static let b = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+    struct Run {
+        var state = M.State()
+        var effects: [M.Effect] = []
+        var now: Double = 0
+        var starts = 0
+        var ends = 0
+        init(enabled: Bool = true, duration: Double = 5) {
+            state.enabled = enabled; state.duration = duration; state.hoverEnabled = true
+            send(.displaysChanged([1,2], main: 1, custom: nil))
+        }
+        mutating func send(_ action: M.Action, at: Double? = nil) {
+            if let at { now = at }
+            let (next, output) = M.reduce(state, .init(action: action, now: now))
+            state = next; effects = output
+            if output.contains(where: { if case .beginMove = $0 { return true }; return false }) { starts += 1 }
+            if output.contains(.endMove) { ends += 1 }
+            invariant(output)
+        }
+        func invariant(_ output: [M.Effect]) {
+            check(ends <= starts && starts - ends <= 1, "one move starts/ends exactly once")
+            check(output.filter { if case .startExpiry = $0 { return true }; return false }.count <= 1, "at most one expiry schedule per event")
+            check(output.filter { if case .present = $0 { return true }; return false }.count <= 1, "coalesced presentation per event")
+            check((state.rendered == nil) == (state.renderedScreen == nil), "rendered item and display agree")
+            check(!state.enlarged || state.lifetime == .paused, "enlargement owns paused lifetime")
+            check(state.rendered == nil || state.rendered == state.displayed?.id, "frame and action item authority agree")
+            check(!state.screens.isEmpty || state.rendered == nil, "zero screens cannot render")
+            check(state.move == nil || !state.enlarged, "Move cannot enlarge")
+            if case let .running(token, _) = state.lifetime { check(token == state.expirySerial, "one live expiry token") }
+            for effect in output {
+                if case let .present(id, screen) = effect {
+                    check(id == state.displayed?.id && state.screens.contains(screen) && state.move == nil && state.holds.isEmpty, "presentation is owned, available and unheld")
+                }
+            }
+        }
+        mutating func arrive(_ id: UUID = a, screen: UInt32? = 1) { send(.arrival(.init(id: id, screen: screen))) }
+        mutating func move(_ origin: M.Origin = .thumbnail) { send(.moveRequested(origin)); send(.moveReady) }
+        mutating func finish(_ restore: Bool = true, inside: Bool = false) { send(.moveCancelled(restore: restore)); send(.moveEnded(pointerInside: inside)) }
+        mutating func enlarge() { send(.hoverEntered); send(.hoverElapsed(state.hoverSerial)) }
+    }
+    static func run() {
+        var count = 0
+        func sequence(_ name: String, _ body: (inout Run) -> Void) {
+            var run = Run(); body(&run); count += 1
+            print("PASS tray sequence \(name)")
+        }
+        sequence("M1 watcher-off placement") { r in
+            r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.move(.settings(2))
+            check(r.state.move?.origin == .settings(2), "disabled placement remains available")
+        }
+        sequence("M2 Settings origin versus thumbnail") { r in
+            r.arrive(); r.move(.settings(2)); check(r.state.move?.origin == .settings(2), "Settings screen input retained")
+            r.finish(); r.move(); check(r.state.move?.origin == .thumbnail, "thumbnail lane distinct")
+        }
+        sequence("M3 preserve moving image") { r in
+            r.arrive(); r.move(); check(r.state.displayed?.id == a && r.state.rendered == a, "real image survives move entry")
+        }
+        sequence("M4 full-display ownership") { _ in
+            let displays: [ScreenshotTrayModel.Display] = [.init(identity:a,visible:.init(x:0,y:100,width:1000,height:700),frame:.init(x:0,y:0,width:1000,height:800),isMain:true)]
+            check(ScreenshotTrayModel.dropDisplay(rest:.init(x:10,y:8,width:72,height:36),pointer:.init(x:0,y:0,width:0,height:0),displays:displays) == 0, "Dock band belongs to full display")
+        }
+        sequence("M5 Custom hover display") { r in
+            r.arrive(); r.send(.displaysChanged([1,2],main:1,custom:2)); r.enlarge()
+            check(r.effects.contains(.present(a,2)), "hover uses resolved pinned screen")
+        }
+        sequence("M6 failure status and topology") { r in
+            r.arrive(); r.move(); r.send(.moveDropped(ok:false)); check(r.effects.contains(.postStatus("Couldn't remember that spot.")), "failure emitted")
+            r.send(.moveEnded(pointerInside:false)); r.send(.displaysChanged([1],main:1,custom:1))
+            check(r.state.presentationScreen == 1, "fallback still resolves after failure")
+        }
+        sequence("M7 settings navigation action leaves lifetime") { r in
+            r.arrive(); let before=r.state.lifetime
+            r.send(.holdBegan(.menu)); r.send(.holdEnded(.menu))
+            check(r.state.lifetime == before, "settings navigation does not renew lifetime; AppDelegate scroll is named shell fix")
+        }
+        sequence("M8 held presentation ownership") { r in
+            r.arrive(); r.send(.displaysChanged([1,2],main:1,custom:2)); r.send(.holdBegan(.menu))
+            r.send(.displaysChanged([2],main:2,custom:2)); check(!r.effects.contains(.hideTile), "unplug arrival leaves pinned panel")
+            r.send(.displaysChanged([1],main:1,custom:1)); check(r.effects.contains(.hideTile), "unplug presentation hides orphan")
+        }
+        sequence("M9 expired corner fallback remains after reconnect") { r in
+            r.arrive(screen:2); r.send(.expiryFired(r.state.expirySerial),at:6)
+            r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.displaysChanged([1,2],main:1,custom:nil))
+            r.send(.showLatest); check(r.state.displayed?.screen == 1, "hidden fallback authority retained")
+        }
+        sequence("M10 paused lifetime starts on exit") { r in
+            r.arrive(); r.enlarge(); r.move(); r.now=6; r.finish()
+            if case let .running(_, deadline)=r.state.lifetime { check(deadline == 11, "paused lifetime starts full on exit") } else { check(false,"running on exit") }
+        }
+        sequence("M11 enlarged orphan recovers after menu") { r in
+            r.arrive(screen:2); r.enlarge(); r.send(.holdBegan(.menu)); r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.holdEnded(.menu))
+            check(!r.state.enlarged && r.effects.contains(.present(a,1)), "forced shrink presents hidden item")
+        }
+        sequence("M12 outside other-button cancellation") { r in
+            r.move(.settings(1)); r.finish(); check(r.state.move == nil && r.ends == 1,"outside callback ends once")
+            r.finish(); check(r.ends == 1, "duplicate outside event inert")
+        }
+        sequence("M13 press release armed click") { r in
+            r.arrive(); r.move(); r.send(.holdBegan(.press)); r.send(.holdEnded(.press))
+            check(r.state.move?.phase == .armed && r.state.holds.isEmpty,"click remains armed; shell refreshes hand cursor")
+        }
+        sequence("M14 outside cancellation permits first hover entry") { r in
+            r.arrive(); r.move(); r.finish(inside:false); r.enlarge(); check(r.state.enlarged,"first entry enlarges")
+        }
+        sequence("M15 deleted moving file becomes neutral") { r in
+            r.arrive(); r.move(); r.send(.validity(a,false)); check(r.effects.contains(.showTile),"missing moving image neutralized")
+            r.finish(); check(r.state.displayed == nil,"invalid item retired on exit")
+        }
+        sequence("M16 exit stops wiggle") { r in
+            r.move(); r.send(.hoverExited); check(r.effects.contains(.stopWiggle),"pointer exit cancels animation")
+        }
+        sequence("M17 close-button tracking freeze") { r in
+            r.arrive(screen:2); r.send(.holdBegan(.closeButton)); r.send(.displaysChanged([1],main:1,custom:nil))
+            check(r.state.deferredLayout && !r.effects.contains(.present(a,1)),"close tracking holds layout")
+            r.send(.holdEnded(.closeButton)); check(r.effects.contains(.present(a,1)),"tracking release flushes")
+        }
+        sequence("M18 move pending zero-screen reconnect") { r in
+            r.state.duration=0; r.arrive(); r.move(); r.arrive(b); r.send(.displaysChanged([],main:nil,custom:nil)); r.send(.moveEnded(pointerInside:false))
+            check(r.state.displayed?.id == b && r.state.visible && r.state.rendered == nil,"pending visibility intent retained")
+            r.send(.displaysChanged([1],main:1,custom:nil)); check(r.state.rendered == b,"reconnect presents newest")
+        }
+        sequence("M19 deadline elapsed at move exit") { r in
+            r.arrive(); r.move(); r.now=5; r.finish(); check(!r.state.visible && r.state.lifetime == .none,"exit expires boundary deadline")
+        }
+        sequence("M20 hover and latest cannot bypass hold") { r in
+            r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.send(.displaysChanged([1,2],main:1,custom:2))
+            r.send(.hoverElapsed(r.state.hoverSerial)); r.send(.showLatest)
+            check(r.state.deferredLatest && r.state.hoverRequested && !r.state.enlarged,"all deferred requests retained")
+            r.send(.holdEnded(.press)); check(r.state.rendered == a && r.state.presentationScreen == 2,"release resolves latest layout")
+        }
+        sequence("M21 disable never restores deferred latest") { r in
+            r.arrive(); r.move(); r.send(.showLatest); r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.send(.moveEnded(pointerInside:false))
+            check(r.state.rendered == nil && !r.state.deferredLatest && r.state.displayed == nil,"disable retires without restore")
+        }
+        sequence("M22 enlarged last-screen removal consumes lifetime") { r in
+            r.arrive(); r.enlarge(); r.send(.displaysChanged([],main:nil,custom:nil)); let token=r.state.expirySerial
+            r.send(.expiryFired(token),at:6); r.send(.displaysChanged([1],main:1,custom:nil))
+            check(!r.state.visible && !r.state.enlarged,"reconnect does not resurrect expired preview")
+        }
+        sequence("M23 screenless arrival supersedes old item") { r in
+            r.state.duration=0; r.arrive(); r.send(.displaysChanged([],main:nil,custom:nil)); r.arrive(b,screen:nil)
+            r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.showLatest)
+            check(r.state.rendered == b,"latest admitted without a screen retained")
+        }
+        sequence("M24 menu pending lifetime begins when shown") { r in
+            r.arrive(); r.send(.holdBegan(.menu)); r.arrive(b); r.now=8
+            check(r.state.displayed?.id == a && r.state.pending?.id == b,"menu action target stays displayed")
+            r.send(.holdEnded(.menu)); check(r.state.rendered == b,"release presents pending")
+            if case let .running(_, deadline)=r.state.lifetime { check(deadline == 13,"pending receives full lifetime") } else { check(false,"pending deadline") }
+        }
+        sequence("M25 menu Move uses displayed A with pending B") { r in
+            r.arrive(); r.send(.holdBegan(.menu)); r.arrive(b,screen:2); r.move()
+            check(r.state.displayed?.id == a && r.state.pending?.id == b,"Move frame authority remains A")
+            r.send(.validity(a,false)); check(r.effects.contains(.showTile),"A deletion neutralizes tile")
+            r.send(.holdEnded(.menu)); r.finish(); check(r.state.rendered == b,"newest B on exit")
+        }
+        sequence("M26 every button stops wiggle") { r in
+            r.move(); for hold in [M.Hold.menu,.otherButton(2),.press] { r.send(.holdBegan(hold)); check(r.effects.contains(.stopWiggle),"all buttons stop wiggle"); r.send(.holdEnded(hold)) }
+        }
+        sequence("M27 entry activity and held other-button idle") { r in
+            r.move(); let old=r.state.idleSerial; r.send(.hoverEntered,at:14.9)
+            check(r.state.idleSerial > old,"entry resets idle"); r.send(.holdBegan(.otherButton(2)))
+            r.send(.idleFired(r.state.idleSerial),at:31); check(r.state.move?.phase == .armed,"other button prevents timeout")
+            r.send(.holdEnded(.otherButton(2))); r.send(.idleFired(r.state.idleSerial),at:47); check(r.state.move?.phase == .ending,"released idle ends")
+        }
+        sequence("M28 ordinary held hover retries") { r in
+            r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.send(.hoverElapsed(r.state.hoverSerial))
+            check(r.state.hoverRequested,"elapsed hover retained"); r.send(.holdEnded(.press))
+            check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"stationary pointer retried")
+            r.send(.hoverElapsed(r.state.hoverSerial)); check(r.state.enlarged,"retry enlarges")
+        }
+        sequence("M29 fitted inverse small and large destinations") { _ in
+            let size=ScreenshotTrayModel.Size(width:72,height:36)
+            let small=ScreenshotTrayModel.Rect(x:0,y:0,width:36,height:100)
+            let drop=ScreenshotTrayModel.Rect(x:0,y:32,width:72,height:36)
+            let point=ScreenshotTrayModel.inverseDrop(rest:drop,visible:small,display:a)!
+            let frame=ScreenshotTrayModel.customFrame(size:size,visible:small,point:point)
+            check(abs(point.v - 32.0/82) < 1e-10 && abs(frame.y-32) < 1e-10 && frame.width == 36 && frame.height == 18,"72x36 onto 36x100 inverse uses fitted travel")
+            let large=ScreenshotTrayModel.Rect(x:0,y:0,width:1000,height:800)
+            let fromSmall=ScreenshotTrayModel.Rect(x:300,y:250,width:36,height:18)
+            let largePoint=ScreenshotTrayModel.inverseDrop(rest:fromSmall,visible:large,display:a,intrinsicSize:size)!
+            let restored=ScreenshotTrayModel.customFrame(size:size,visible:large,point:largePoint)
+            check(abs(restored.x-300) < 1e-10 && abs(restored.y-250) < 1e-10 && restored.width == 72,"larger destination uses intrinsic rest size")
+        }
+        sequence("M30 unrelated settings while already disabled") { r in
+            r.send(.settingsChanged(enabled:false,duration:5,hover:true)); r.move(.settings(1))
+            r.send(.settingsChanged(enabled:false,duration:10,hover:false)); check(r.state.move?.phase == .armed,"false-to-false does not cancel neutral placement")
+        }
+        sequence("M31 repeated move lifecycle hint ownership") { r in
+            for _ in 0..<3 { r.move(.settings(1)); r.finish() }
+            check(r.starts == 3 && r.ends == 3,"one hint attach/detach per session")
+            let visible=ScreenshotTrayModel.Rect(x:-1000,y:0,width:1000,height:800)
+            for (x,y) in [(-984.0,16.0),(-72.0,780.0),(-1200.0,900.0),(50.0,-100.0)] {
+                let hint=ScreenshotTrayModel.moveHintFrame(tray:.init(x:x,y:y,width:72,height:36),visible:visible)
+                check(hint.x >= -1000 && hint.x+hint.width <= 0 && hint.y >= 0 && hint.y+hint.height <= 800,"hint clamped at each edge and beyond screen")
+            }
+            let tinyHint=ScreenshotTrayModel.moveHintFrame(tray:.init(x:0,y:0,width:72,height:36),visible:.init(x:0,y:0,width:36,height:18))
+            check(tinyHint.width == 36 && tinyHint.height == 18 && tinyHint.x == 0 && tinyHint.y == 0,"hint fits tiny screen")
+        }
+        sequence("S4 folder retirement suppresses pending restore") { r in
+            r.arrive(); r.move(); r.arrive(b); r.send(.showLatest); r.send(.folderChanged); r.send(.moveEnded(pointerInside:false))
+            check(r.state.pending == nil && r.state.displayed == nil && !r.state.deferredLatest,"folder exit never restores old folder")
+        }
+        sequence("reload token invalidated by move entry") { r in
+            r.arrive(); r.send(.expiryFired(r.state.expirySerial),at:6); r.send(.showLatest); let token=r.state.reloadSerial
+            r.move(.settings(1)); r.send(.reloadCompleted(a,token,valid:true)); check(r.state.displayed?.hasImage == false,"late reload cannot replace tile")
+        }
+        sequence("overlapping holds replay only after last release") { r in
+            r.arrive(); r.send(.holdBegan(.press)); r.send(.holdBegan(.fileGesture)); r.arrive(b); r.send(.holdEnded(.press))
+            check(r.state.displayed?.id == a,"staging handoff preserves freeze"); r.send(.holdEnded(.fileGesture)); check(r.state.rendered == b,"last release replays")
+        }
+        sequence("invalid newest pending never resurrects older pending") { r in
+            r.arrive(); let lifetime=r.state.lifetime; r.move(); r.arrive(b)
+            let newest=UUID(uuidString:"00000000-0000-0000-0000-000000000003")!
+            r.arrive(newest); r.send(.validity(newest,false)); r.finish()
+            check(r.state.displayed?.id == a && r.state.lifetime == lifetime,"invalid latest pending resumes displayed unchanged")
+        }
+        sequence("neither displayed nor pending survives") { r in
+            r.arrive(); r.move(); r.arrive(b); r.send(.validity(a,false)); r.send(.validity(b,false)); r.finish()
+            check(r.state.displayed == nil && r.state.pending == nil && r.state.rendered == nil,"neither survives: retire tile")
+        }
+        sequence("repeated topology never renews forced shrink") { r in
+            r.arrive(); r.enlarge(); r.send(.displaysChanged([],main:nil,custom:nil)); let lifetime=r.state.lifetime
+            r.send(.displaysChanged([],main:nil,custom:nil),at:1); r.send(.displaysChanged([1],main:1,custom:nil),at:2)
+            check(r.state.lifetime == lifetime,"forced shrink starts once across reconnect")
+        }
+        sequence("pending replacement preserves not-yet-elapsed hover request") { r in
+            r.arrive(); r.send(.hoverEntered); r.send(.holdBegan(.press)); r.arrive(b)
+            r.send(.holdEnded(.press)); check(r.effects.contains(.resumeHover(r.state.hoverSerial,0.15)),"old hover token replaced with retry for displayed pending")
+        }
+        // Exhaust every sequence of length 0...4, from empty and visible initial states.
+        let alphabet: [M.Action] = [.arrival(.init(id:b,screen:2)),.holdBegan(.press),.holdEnded(.press),.displaysChanged([],main:nil,custom:nil),.displaysChanged([1],main:1,custom:nil),.moveRequested(.thumbnail),.moveReady,.moveCancelled(restore:true),.moveEnded(pointerInside:false),.hoverEntered,.hoverExited,.settingsChanged(enabled:false,duration:5,hover:true)]
+        var exhaustive = 0
+        func walk(_ run: Run, _ depth: Int) {
+            exhaustive += 1
+            guard depth < 4 else { return }
+            for event in alphabet {
+                var next=run; next.send(event,at:Double(depth)*3)
+                walk(next,depth+1)
+            }
+        }
+        walk(Run(),0)
+        var visible=Run(); visible.arrive(); walk(visible,0)
+        // Longer seeded runs include dynamic tokens and nested menus/holds. Stale
+        // completions are deliberately mixed with current-token completions.
+        var seed: UInt64 = 0x56444d4f5645
+        func random(_ limit: UInt64) -> UInt64 {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return (seed >> 32) % limit
+        }
+        for _ in 0..<2000 {
+            var r=Run(); r.arrive()
+            for _ in 0..<24 {
+                r.now += Double(random(40))/10
+                let choices: [M.Action] = [
+                    .arrival(.init(id:random(2) == 0 ? a : b,screen:random(2) == 0 ? 1 : 2)),
+                    .holdBegan(.menu), .holdEnded(.menu), .holdBegan(.press), .holdEnded(.press),
+                    .holdBegan(.otherButton(2)), .holdEnded(.otherButton(2)),
+                    .holdBegan(.otherButton(3)), .holdEnded(.otherButton(3)),
+                    .moveRequested(.settings(2)), .moveReady, .moveDragged,
+                    .moveCancelled(restore:true), .moveDropped(ok:random(2) == 0), .moveEnded(pointerInside:random(2) == 0),
+                    .hoverEntered, .hoverExited, .hoverElapsed(r.state.hoverSerial),
+                    .expiryFired(r.state.expirySerial), .expiryFired(0), .idleFired(r.state.idleSerial),
+                    .showLatest, .reloadCompleted(r.state.displayed?.id ?? a,r.state.reloadSerial,valid:true),
+                    .reloadCompleted(a,0,valid:true), .folderChanged, .validity(a,false),
+                    .settingsChanged(enabled:random(2) == 0,duration:Double(random(3)*5),hover:random(2) == 0),
+                    .displaysChanged([],main:nil,custom:nil), .displaysChanged([1,2],main:1,custom:2),
+                    .layoutRequested, .placementChanged(custom:nil), .positionChanged(custom:2)
+                ]
+                r.send(choices[Int(random(UInt64(choices.count)))])
+            }
+        }
+        print("PASS tray reducer: \(count) named sequences; \(exhaustive) exhaustive sequences (length 0...4, \(alphabet.count) events, two initial states); 2000 seeded sequences of 24 events")
+    }
+}

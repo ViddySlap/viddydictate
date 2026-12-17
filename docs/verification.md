@@ -414,3 +414,100 @@ Linux evidence is syntax/model regression evidence only; all AppKit runtime scen
 | M21 | Move exit replayed latest after disable or retirement | Sources/App/ScreenshotTrayController.swift:402 | MAC-PENDING: defer latest then disable while moving; exit removes tile and clears pending/latest without presenting. showLatest/present/reload completion also gate enabled; stop, termination and folder retirement explicitly suppress restoration. |
 
 Repair B checks: Swift 6.4.2 `swiftc -parse Sources/App/ScreenshotTrayController.swift Sources/App/ScreenshotTrayPanel.swift` rc=0; same with `-D SELFTEST` rc=0. `bash scripts/linux-check-tray.sh` rc=0; `bash scripts/linux-check-clippop.sh` rc=0 (25 checks); `git diff --check` rc=0. No Mac build, install, AppKit typecheck or runtime claim.
+
+
+## Slice 10 reducer integration — 2026-12-17 (uncommitted, Linux)
+
+`ScreenshotTrayStateMachine.swift` is the Foundation-only coordination authority.
+Its `reduce(state, event)` accepts an explicit clock in each event and returns state
+and effects. The controller retains image/file payloads and performs effects through
+a serialized event queue, including synchronous Settings callbacks. The panel reports
+press/menu/close/other-button/file-gesture holds and keeps only local gesture geometry.
+Displayed and pending items, running/paused expiry, move phase, screen availability,
+hover retry, reload tokens, idle tokens and deferred layout/latest requests belong to
+the reducer. Ordinary arrivals under a hold join the pending lane; their lifetime
+starts when adopted, keeping the visible frame and captured action target together.
+
+`bash scripts/linux-check-tray.sh` executes **38 named sequences**, **45,242 exhaustive
+sequences** (all lengths 0 through 4 over 12 events, from two initial states), and
+**2,000 seeded sequences of 24 events**, for **47,280 total sequences**. Every step
+asserts item/frame ownership, available presentation screens, one live expiry token,
+paused enlargement, move start/end pairing, and coalesced expiry/presentation effects.
+The longer runs include current and stale completion tokens and independently held
+other mouse buttons. Pure geometry checks cover M29's 72×36 into 36×100 example,
+restoring intrinsic size on a larger destination, and hint bounds at all edges.
+These checks exercise the production reducer, not an alternate timer/interaction model.
+They do not establish AppKit event delivery, drawing, or SDK type correctness.
+
+The table maps every numbered finding to its named sequence in
+`scripts/linux-check-tray-state.swift`; existing UI fixes remain in place, with their
+real behavior subject to the Mac rows below. M7's reducer sequence checks lifetime
+preservation; navigation/scrolling is the existing `SettingsWindow.showTraySettings()`
+implementation, not a Foundation-test claim.
+
+| Finding | Where handled |
+|---|---|
+| M1 | `M1 watcher-off placement` — `scripts/linux-check-tray-state.swift:52` |
+| M2 | `M2 Settings origin versus thumbnail` — `scripts/linux-check-tray-state.swift:56` |
+| M3 | `M3 preserve moving image` — `scripts/linux-check-tray-state.swift:60` |
+| M4 | `M4 full-display ownership` — `scripts/linux-check-tray-state.swift:63` |
+| M5 | `M5 Custom hover display` — `scripts/linux-check-tray-state.swift:67` |
+| M6 | `M6 failure status and topology` — `scripts/linux-check-tray-state.swift:71` |
+| M7 | `M7 settings navigation action leaves lifetime` — `scripts/linux-check-tray-state.swift:76` |
+| M8 | `M8 held presentation ownership` — `scripts/linux-check-tray-state.swift:81` |
+| M9 | `M9 expired corner fallback remains after reconnect` — `scripts/linux-check-tray-state.swift:86` |
+| M10 | `M10 paused lifetime starts on exit` — `scripts/linux-check-tray-state.swift:91` |
+| M11 | `M11 enlarged orphan recovers after menu` — `scripts/linux-check-tray-state.swift:95` |
+| M12 | `M12 outside other-button cancellation` — `scripts/linux-check-tray-state.swift:99` |
+| M13 | `M13 press release armed click` — `scripts/linux-check-tray-state.swift:103` |
+| M14 | `M14 outside cancellation permits first hover entry` — `scripts/linux-check-tray-state.swift:107` |
+| M15 | `M15 deleted moving file becomes neutral` — `scripts/linux-check-tray-state.swift:110` |
+| M16 | `M16 exit stops wiggle` — `scripts/linux-check-tray-state.swift:114` |
+| M17 | `M17 close-button tracking freeze` — `scripts/linux-check-tray-state.swift:117` |
+| M18 | `M18 move pending zero-screen reconnect` — `scripts/linux-check-tray-state.swift:122` |
+| M19 | `M19 deadline elapsed at move exit` — `scripts/linux-check-tray-state.swift:127` |
+| M20 | `M20 hover and latest cannot bypass hold` — `scripts/linux-check-tray-state.swift:130` |
+| M21 | `M21 disable never restores deferred latest` — `scripts/linux-check-tray-state.swift:136` |
+| M22 | `M22 enlarged last-screen removal consumes lifetime` — `scripts/linux-check-tray-state.swift:140` |
+| M23 | `M23 screenless arrival supersedes old item` — `scripts/linux-check-tray-state.swift:145` |
+| M24 | `M24 menu pending lifetime begins when shown` — `scripts/linux-check-tray-state.swift:150` |
+| M25 | `M25 menu Move uses displayed A with pending B` — `scripts/linux-check-tray-state.swift:156` |
+| M26 | `M26 every button stops wiggle` — `scripts/linux-check-tray-state.swift:162` |
+| M27 | `M27 entry activity and held other-button idle` — `scripts/linux-check-tray-state.swift:165` |
+| M28 | `M28 ordinary held hover retries` — `scripts/linux-check-tray-state.swift:171` |
+| M29 | `M29 fitted inverse small and large destinations` — `scripts/linux-check-tray-state.swift:177` |
+| M30 | `M30 unrelated settings while already disabled` — `scripts/linux-check-tray-state.swift:190` |
+| M31 | `M31 repeated move lifecycle hint ownership` — `scripts/linux-check-tray-state.swift:194` |
+
+| Additional finding | Where handled |
+|---|---|
+| S1 | Existing corner inset regression in `scripts/linux-check-tray-main.swift`; explicit caller inset remains honored. |
+| S2 | Current-position guide above lists the five shipped options; Beside Dock remains deferred. |
+| S3 / S5 | `SettingsWindow.swift` uses the controller's complete status once, with the saved-display summary only as an empty-status fallback; label and tooltip use the same string. |
+| S4 | Named `S4 folder retirement suppresses pending restore` sequence; controller sends non-restoring `folderChanged` before changing watcher configuration. |
+| S6 | `ScreenshotTrayPanel.setMoving` explicitly removes the old child window before releasing it; M31 repeats complete move lifecycles. |
+
+| Mac acceptance | State | Required evidence on macOS 26 and 27 |
+|---|---|---|
+| SDK build and public callers | MAC-PENDING | Build with the Mac SDK and SELFTEST; verify `placementStatus`, `trayPlacementStatus`, `VDScreenshotTrayMoveStatus`, `showTraySettings()`, `startTrayMove(on:)` and `placeTrayNow(on:)` integrations. Linux parse does not typecheck AppKit. |
+| M1–M7 controls and entry lanes | MAC-PENDING | Watcher-off Position/Place/Reset; Settings screen versus visible thumbnail screen and saved Custom; real image/recording survives entry; Dock-band ownership; pinned-display hover limit; retained failure/fallback; tray-card scroll. |
+| M8–M11 / M17–M23 topology and lifetime | MAC-PENDING | Unplug arrival versus pinned display during menu/press/close tracking; expired corner Show latest remains on fallback; enlarged move pauses until exit; zero screens during enlargement, new admission and pending-move exit; reconnect after full duration must not renew expired previews. Repeat notifications and expiry-boundary exits. |
+| M12–M16 / M26–M28 input delivery | MAC-PENDING | Outside clicks of every button reach their target and cancel; cursor transitions; first genuine hover entry after outside cancellation; deletion while moving becomes neutral; exit/right/middle/button-4 stop wiggle; pointer entry resets idle; simultaneous other buttons prevent timeout until all release; stationary held hover retries. |
+| M24 / M25 pending ownership | MAC-PENDING | Menu on A; admit differently shaped B on another screen; wait beyond duration; choose Move before closing menu. A owns frame/actions/validation until exit, B receives a full lifetime when adopted. Delete A while moving; neutral tile until exit. |
+| M29 destination geometry | MAC-PENDING | Drag a source-constrained thumbnail to a larger display and a 72×36 thumbnail to a 36×100 synthetic/accessible safe region; committed origin matches drop after rest-size fitting. Ownership uses full display frame; normalization uses visibleFrame. |
+| M30 / S4 settings during placement | MAC-PENDING | Begin neutral placement while already disabled; unrelated settings preserve it without starting watcher. True-to-false cancels. Folder changes discard old-folder pending/latest without an intermediate presentation or availability publication. |
+| M31 / S6 hint lifetime and bounds | MAC-PENDING | Lower left on leftmost display, drag beyond top/side/bottom and between displays, tiny safe regions. Hint stays within selected visibleFrame and ignores mouse. Repeated entry/exit leaves at most one child hint; none after exit. |
+| S5 retained text | MAC-PENDING | Connected Custom failure and absent-display failure show the display/fallback once plus the distinct failure; same complete text in tooltip, including reopening Settings. |
+| Gesture/cleanup and presentation regression | MAC-PENDING | Continuous press-to-staging-to-file-drag freeze, file copy/cleanup unchanged, no file drag/clipboard/cleanup from Move, global Esc/permissions, nonactivation, capture exclusion, one-shot 540 ms wiggle and Reduce Motion. Hover timing/size/shrink and post-move suppression. |
+
+Final Linux commands and return codes are recorded after validation below. No Mac
+build, signed install, permission change, or live-app test was performed in this slice.
+
+| Final check | Return code | Result |
+|---|---|---|
+| `mkdir -p /tmp/vdtl` | 0 | Scratch home prepared. |
+| `HOME=/tmp/vdtl TMPDIR=/tmp/vdtl bash scripts/linux-check-tray.sh` | 0 | Production reducer, 47,280 sequences, existing tray/paste/folder checks and integration parses. |
+| `bash scripts/linux-check-clippop.sh` | 0 | 25 checks. |
+| Swift 6.4.2 `swiftc -parse` on all seven touched Swift files | 0 | State machine, controller, panel, tray model, SettingsWindow, both tray check files. |
+| Same parse with `-D SELFTEST` | 0 | Same seven files. |
+| `git diff --check` | 0 | No whitespace errors. |

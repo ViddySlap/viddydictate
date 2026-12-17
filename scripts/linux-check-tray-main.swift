@@ -2,6 +2,7 @@ import Foundation
 import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
+TrayStateMachineChecks.run()
 // Repair B: ownership includes reserved bands; normalization still uses safe areas.
 let ownershipDisplays: [ScreenshotTrayModel.Display] = [
     .init(identity:UUID(),visible:.init(x:0,y:100,width:1000,height:700),frame:.init(x:0,y:0,width:1000,height:800),isMain:true),

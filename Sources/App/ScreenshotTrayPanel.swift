@@ -9,21 +9,45 @@ final class ScreenshotTrayPanel: NSPanel {
     var onGestureInvalidated: (() -> Void)? { didSet { canvas.onGestureInvalidated = onGestureInvalidated } }
     var onPlacement: ((String) -> Void)? { didSet { canvas.onPlacement=onPlacement } }
     var onMoveDrop: (() -> Void)? { didSet { canvas.onMoveDrop=onMoveDrop } }
-    var onMoveActivity: (() -> Void)? { didSet { canvas.onMoveActivity=onMoveActivity } }
-    var onHoldEnded: (() -> Void)? { didSet { canvas.onHoldEnded=onHoldEnded } }
-    var interactionHeld: Bool { canvas.interactionHeld }
+    var onMoveActivity: ((Bool) -> Void)? { didSet { canvas.onMoveActivity=onMoveActivity } }
+    var onHoldChanged: ((ScreenshotTrayStateMachine.Hold, Bool) -> Void)? { didSet { canvas.onHoldChanged=onHoldChanged } }
     var externalDrag: Bool { canvas.externalDrag }
-    var moveHeld: Bool { canvas.moveHeld }
+    var displayedItemID: UUID? { canvas.displayedItemID }
     private var hint: NSPanel?
     func setMoving(_ moving: Bool) {
         canvas.setMoving(moving)
-        hint?.orderOut(nil); hint=nil
+        // A child must be detached, not just ordered out, before releasing it (S6).
+        if let hint { removeChildWindow(hint); hint.orderOut(nil) }
+        hint=nil
         if moving {
             let label=NSTextField(labelWithString:"Drag to place · Esc cancels")
-            let tile=NSPanel(contentRect:NSRect(x:frame.midX-110,y:frame.maxY+8,width:220,height:24),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+            let tile=NSPanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
             tile.contentView=label; tile.ignoresMouseEvents=true; tile.level=level; tile.collectionBehavior=collectionBehavior
             CaptureExclusion.register(tile); addChildWindow(tile,ordered:.above); hint=tile
+            positionHint()
         }
+    }
+    func startWiggle() { canvas.startWiggle() }
+    func stopWiggle() { canvas.stopWiggle() }
+    override func setFrame(_ frameRect:NSRect,display flag:Bool) {
+        super.setFrame(frameRect,display:flag); positionHint()
+    }
+    override func setFrameOrigin(_ point:NSPoint) {
+        super.setFrameOrigin(point); positionHint()
+    }
+    private func positionHint() {
+        guard let hint else { return }
+        let screens=NSScreen.screens
+        let center=NSPoint(x:frame.midX,y:frame.midY)
+        let screen=screens.first(where:{ $0.frame.contains(center) }) ?? screens.max(by:{
+            let a=$0.frame.intersection(frame), b=$1.frame.intersection(frame)
+            return max(0,a.width)*max(0,a.height) < max(0,b.width)*max(0,b.height)
+        })
+        guard let bounds=screen?.visibleFrame else { hint.orderOut(nil); return }
+        let hintFrame=ScreenshotTrayModel.moveHintFrame(
+            tray:.init(x:frame.minX,y:frame.minY,width:frame.width,height:frame.height),
+            visible:.init(x:bounds.minX,y:bounds.minY,width:bounds.width,height:bounds.height))
+        hint.setFrame(NSRect(x:hintFrame.x,y:hintFrame.y,width:hintFrame.width,height:hintFrame.height),display:true)
     }
     init() {
         super.init(contentRect:NSRect(x:0,y:0,width:72,height:72),styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -55,43 +79,39 @@ private final class TrayInteractiveView: NSView {
     var onGestureInvalidated: (() -> Void)?
     var onPlacement: ((String)->Void)?
     var onMoveDrop: (() -> Void)?
-    var onMoveActivity: (() -> Void)?
-    var onHoldEnded: (() -> Void)?
+    var onMoveActivity: ((Bool) -> Void)?
+    var onHoldChanged: ((ScreenshotTrayStateMachine.Hold, Bool) -> Void)?
     var externalDrag=false
-    var moveHeld=false
     private var pressed=false
-    private var menuHeld=false
-    private var closeHeld=false
-    var interactionHeld: Bool { pressed || closeHeld || menuHeld || externalDrag || dragEvent != nil }
     private var moving=false
     private var moveOrigin=NSPoint.zero
     private var movePointer=NSPoint.zero
     func setMoving(_ value: Bool) {
-        resetInteractions(); pressed=false; moving=value; moveHeld=false; closeButton.isHidden=true
+        resetInteractions(); pressed=false; moving=value; closeButton.isHidden=true
         wantsLayer=true; layer?.borderWidth=value ? 1 : 0; layer?.borderColor=NSColor.labelColor.cgColor
         stopWiggle()
-        if value {
-            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                let turn=CAKeyframeAnimation(keyPath:"transform.rotation.z")
-                turn.values=[0,Double.pi/120,-Double.pi/120,0]; turn.duration=0.18; turn.repeatCount=3
-                let slide=CAKeyframeAnimation(keyPath:"transform.translation.x")
-                slide.values=[0,2,-2,0]; slide.duration=0.18; slide.repeatCount=3
-                layer?.add(turn,forKey:"moveTurn"); layer?.add(slide,forKey:"moveSlide")
-            }
-        }
         needsDisplay=true; window?.invalidateCursorRects(for:self)
     }
     override func draw(_ dirtyRect:NSRect) {
         super.draw(dirtyRect)
         if moving && imageView.image == nil { ("Tray position" as NSString).draw(in:bounds.insetBy(dx:5,dy:20),withAttributes:[.font:NSFont.systemFont(ofSize:10),.foregroundColor:NSColor.labelColor]) }
     }
-    private func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn"); layer?.removeAnimation(forKey:"moveSlide") }
-    override func resetCursorRects() { if moving { addCursorRect(bounds,cursor:moveHeld ? .closedHand : .openHand) } }
-    override func mouseMoved(with event:NSEvent) { if moving { onMoveActivity?() } }
+    func startWiggle() {
+        guard moving, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let turn=CAKeyframeAnimation(keyPath:"transform.rotation.z")
+        turn.values=[0,Double.pi/120,-Double.pi/120,0]; turn.duration=0.18; turn.repeatCount=3
+        let slide=CAKeyframeAnimation(keyPath:"transform.translation.x")
+        slide.values=[0,2,-2,0]; slide.duration=0.18; slide.repeatCount=3
+        layer?.add(turn,forKey:"moveTurn"); layer?.add(slide,forKey:"moveSlide")
+    }
+    func stopWiggle() { layer?.removeAnimation(forKey:"moveTurn"); layer?.removeAnimation(forKey:"moveSlide") }
+    override func resetCursorRects() { if moving { addCursorRect(bounds,cursor:pressed ? .closedHand : .openHand) } }
+    override func mouseMoved(with event:NSEvent) { if moving { onMoveActivity?(false) } }
     private var gestureID: UUID?
     private let imageView=NSImageView()
     private let playBadge=NSTextField(labelWithString:"▶")
     private let closeButton=TrayCloseButton(title:"×",target:nil,action:nil)
+    var displayedItemID: UUID? { target?.id }
     private var target: ScreenshotTrayModel.GestureTarget?
     private var downTarget: ScreenshotTrayModel.GestureTarget?
     private var downPoint=NSPoint.zero
@@ -112,8 +132,7 @@ private final class TrayInteractiveView: NSView {
         closeButton.frame=NSRect(x:bounds.maxX-24,y:bounds.maxY-24,width:22,height:22); closeButton.autoresizingMask=[.minXMargin,.minYMargin]
         closeButton.onTracking = { [weak self] held in
             guard let self else { return }
-            self.closeHeld=held
-            if !held { self.onHoldEnded?() }
+            self.onHoldChanged?(.closeButton,held)
         }
         closeButton.bezelStyle = .smallSquare; closeButton.isHidden=true; closeButton.captureAction = { [weak self] in
             guard let self, let target=self.target else { return {} }
@@ -133,7 +152,11 @@ private final class TrayInteractiveView: NSView {
         for area in trackingAreas { removeTrackingArea(area) }
         addTrackingArea(NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.mouseMoved,.activeAlways,.inVisibleRect],owner:self,userInfo:nil))
     }
-    private func invalidateGesture() { gestureID=nil; dragEvent=nil; downTarget=nil; onGestureInvalidated?() }
+    private func invalidateGesture() {
+        let wasStaging=dragEvent != nil
+        gestureID=nil; dragEvent=nil; downTarget=nil; onGestureInvalidated?()
+        if wasStaging && !externalDrag { onHoldChanged?(.fileGesture,false) }
+    }
     func resetInteractions() { invalidateGesture(); pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); previousClickSerial=nil }
     func clearDisplay() { invalidateGesture(); target=nil; imageView.image=nil; playBadge.isHidden=true; needsDisplay=true }
     func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,isRecording:Bool) {
@@ -143,11 +166,11 @@ private final class TrayInteractiveView: NSView {
         }
         self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true
     }
-    override func mouseEntered(with event:NSEvent) { if !moving { closeButton.isHidden=false; onHover?(true) } }
-    override func mouseExited(with event:NSEvent) { stopWiggle(); closeButton.isHidden=true; if !moving { onHover?(false) } }
+    override func mouseEntered(with event:NSEvent) { if !moving { closeButton.isHidden=false }; onHover?(true) }
+    override func mouseExited(with event:NSEvent) { stopWiggle(); closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
-        pressed=true
-        if moving { stopWiggle(); moveHeld=true; window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(); return }
+        pressed=true; onHoldChanged?(.press,true)
+        if moving { stopWiggle(); window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(false); return }
         invalidateGesture()
         guard let target else { return }
         gestureID=UUID()
@@ -163,18 +186,18 @@ private final class TrayInteractiveView: NSView {
             let p=NSEvent.mouseLocation, dx=p.x-movePointer.x, dy=p.y-movePointer.y
             if hypot(dx,dy)>4 { dragStarted=true }
             if dragStarted { window?.setFrameOrigin(NSPoint(x:moveOrigin.x+dx,y:moveOrigin.y+dy)) }
-            onMoveActivity?(); return
+            onMoveActivity?(dragStarted); return
         }
         guard !dragStarted,hypot(event.locationInWindow.x-downPoint.x,event.locationInWindow.y-downPoint.y)>4 else{return}
         dragStarted=true; clicks = .init()
         guard downGeneration==generation,let downTarget,target?.id==downTarget.id else { Log.write("screenshot tray: refused drag after item changed"); return }
-        dragEvent=event; onAction?("drag",downTarget)
+        dragEvent=event; onHoldChanged?(.fileGesture,true); onAction?("drag",downTarget)
         // Retain this gesture while the serial worker stages the copy. Mouse-up,
         // another mouse-down or an interaction reset invalidates it before handoff.
     }
     override func mouseUp(with event:NSEvent) {
-        defer { pressed=false; onHoldEnded?() }
-        if moving { moveHeld=false; window?.invalidateCursorRects(for:self); NSCursor.openHand.set(); onMoveActivity?(); if dragStarted { onMoveDrop?() }; return }
+        defer { pressed=false; onHoldChanged?(.press,false) }
+        if moving { pressed=false; window?.invalidateCursorRects(for:self); NSCursor.openHand.set(); onMoveActivity?(false); if dragStarted { onMoveDrop?() }; return }
         defer { invalidateGesture() }
         guard downGeneration==generation,let downTarget,!dragStarted else{return}
         let serial=clickSerial, epoch=downGeneration
@@ -187,7 +210,14 @@ private final class TrayInteractiveView: NSView {
             }
         }
     }
+    override func otherMouseDown(with event:NSEvent) {
+        stopWiggle(); onHoldChanged?(.otherButton(event.buttonNumber),true); onMoveActivity?(false)
+    }
+    override func otherMouseUp(with event:NSEvent) { onHoldChanged?(.otherButton(event.buttonNumber),false); onMoveActivity?(false) }
+    override func otherMouseDragged(with event:NSEvent) { onMoveActivity?(false) }
     override func rightMouseDown(with event:NSEvent) {
+        stopWiggle(); onHoldChanged?(.menu,true)
+        defer { onHoldChanged?(.menu,false) }
         invalidateGesture()
         clickSerial += 1; pendingClicks.removeAll(); clicks = .init()
         let menu=NSMenu()
@@ -208,8 +238,6 @@ private final class TrayInteractiveView: NSView {
         entry("Tray settings…","settings",menu)
         let dismiss=NSMenuItem(title:"Dismiss",action:#selector(contextAction(_:)),keyEquivalent:""); dismiss.target=self; dismiss.representedObject=TrayMenuAction(action:"dismiss",target:target,generation:generation); menu.addItem(dismiss)
         }
-        menuHeld=true
-        defer { menuHeld=false; onHoldEnded?() }
         menu.popUp(positioning:nil,at:event.locationInWindow,in:self)
         for row in menu.items { row.representedObject=nil }
     }
@@ -224,7 +252,7 @@ private final class TrayInteractiveView: NSView {
         let dragItem=NSDraggingItem(pasteboardWriter:staged as NSURL); dragItem.setDraggingFrame(bounds,contents:imageView.image)
         let started=Date()
         externalDrag=true
-        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.externalDrag=false; self?.pressed=false; self?.onDragEnded?($0,$1,$2,$3); self?.onHoldEnded?() })); invalidateGesture()
+        beginDraggingSession(with:[dragItem],event:event,source:TrayDragSource(id:id,started:started,onEnded:{ [weak self] in self?.externalDrag=false; self?.pressed=false; self?.onDragEnded?($0,$1,$2,$3); self?.onHoldChanged?(.press,false); self?.onHoldChanged?(.fileGesture,false) })); invalidateGesture()
         return true
     }
 }

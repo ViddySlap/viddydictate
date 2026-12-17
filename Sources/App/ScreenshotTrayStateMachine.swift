@@ -1,0 +1,306 @@
+import Foundation
+
+// Coordination only. Time, file validity, screen identity, and pointer state are inputs;
+// no timers, filesystem reads, AppKit objects, or preference writes live here.
+enum ScreenshotTrayStateMachine {
+    typealias ItemID = UUID
+    typealias ScreenID = UInt32
+    enum Hold: Hashable { case press, menu, closeButton, fileGesture
+        case otherButton(Int) }
+    enum MovePhase: Equatable { case entering, armed, dragging, ending }
+    enum Origin: Equatable { case thumbnail, settings(ScreenID?) }
+    enum Lifetime: Equatable {
+        case none, paused, running(token: UInt64, deadline: TimeInterval)
+    }
+    struct Item: Equatable {
+        let id: ItemID
+        var screen: ScreenID?
+        var valid = true
+        var hasImage = true
+    }
+    struct Move: Equatable {
+        let id: UInt64
+        let origin: Origin
+        var phase: MovePhase = .entering
+        var restore = true
+    }
+    struct State: Equatable {
+        var displayed: Item?
+        var pending: Item?
+        var visible = false
+        var rendered: ItemID?
+        var renderedScreen: ScreenID?
+        var lifetime: Lifetime = .none
+        var holds: Set<Hold> = []
+        var move: Move?
+        var screens: [ScreenID] = []
+        var main: ScreenID?
+        // Resolved saved Custom display, including its temporary main-display fallback.
+        var customScreen: ScreenID?
+        var enabled = true
+        var duration: TimeInterval = 5
+        var hoverEnabled = false
+        var enlarged = false
+        var pointerInside = false
+        var hoverSuppressed = false
+        var hoverRequested = false
+        var deferredLayout = false
+        var deferredLatest = false
+        var deferredShrink = false
+        var expirySerial: UInt64 = 0
+        var moveSerial: UInt64 = 0
+        var hoverSerial: UInt64 = 0
+        var reloadSerial: UInt64 = 0
+        var idleSerial: UInt64 = 0
+        var reloading: UInt64?
+        var presentationScreen: ScreenID? {
+            guard let displayed else { return nil }
+            return customScreen ?? displayed.screen ?? main ?? screens.first
+        }
+    }
+    enum Action: Equatable {
+        case arrival(Item)
+        case holdBegan(Hold), holdEnded(Hold)
+        case displaysChanged([ScreenID], main: ScreenID?, custom: ScreenID?)
+        case placementChanged(custom: ScreenID?), positionChanged(custom: ScreenID?)
+        case layoutRequested
+        case moveRequested(Origin), moveReady, moveDragged, moveCancelled(restore: Bool)
+        case moveDropped(ok: Bool), moveEnded(pointerInside: Bool)
+        case pointerActivity, idleFired(UInt64)
+        case expiryFired(UInt64)
+        case hoverEntered, hoverExited, hoverElapsed(UInt64)
+        case showLatest, reloadCompleted(ItemID, UInt64, valid: Bool)
+        case settingsChanged(enabled: Bool, duration: TimeInterval, hover: Bool)
+        case folderChanged, dismiss
+        case validity(ItemID, Bool)
+    }
+    struct Event { let action: Action; let now: TimeInterval }
+    enum Effect: Equatable {
+        case present(ItemID, ScreenID), hideTile, showTile, retire(ItemID)
+        case startExpiry(UInt64, TimeInterval), cancelExpiry
+        case beginMove(Origin), endMove, startWiggle, stopWiggle
+        case commitCustom, postStatus(String), invalidateWork
+        case resumeHover(UInt64, TimeInterval), reload(ItemID, UInt64)
+        case armIdle(UInt64, TimeInterval)
+    }
+
+    static func reduce(_ state: State, _ event: Event) -> (State, [Effect]) {
+        var s = state
+        var effects: [Effect] = []
+        let now = event.now
+        func cancelExpiry() {
+            s.expirySerial += 1
+            s.lifetime = .none
+            effects.append(.cancelExpiry)
+        }
+        func startExpiry() {
+            cancelExpiry()
+            if s.duration > 0 {
+                s.lifetime = .running(token: s.expirySerial, deadline: now + s.duration)
+                effects.append(.startExpiry(s.expirySerial, s.duration))
+            }
+        }
+        func hide() { s.rendered = nil; s.renderedScreen = nil; effects.append(.hideTile) }
+        func expire() {
+            cancelExpiry(); s.visible = false; s.enlarged = false
+            s.displayed?.hasImage = false
+            s.hoverSerial += 1; s.hoverRequested = false
+            hide()
+        }
+        func retire() {
+            if let id = s.displayed?.id { effects.append(.retire(id)) }
+            s.displayed = nil; s.visible = false; s.enlarged = false
+            cancelExpiry(); hide()
+        }
+        func present() {
+            guard s.enabled, s.visible, let item = s.displayed, item.valid, item.hasImage,
+                  let screen = s.presentationScreen, s.screens.contains(screen) else { hide(); return }
+            s.rendered = item.id; s.renderedScreen = screen
+            effects.append(.present(item.id, screen))
+        }
+        func armIdle() {
+            s.idleSerial += 1
+            effects.append(.armIdle(s.idleSerial, 15))
+        }
+        func endMove(restore: Bool) {
+            guard s.move != nil, s.move?.phase != .ending else { return }
+            s.move?.phase = .ending; s.move?.restore = restore
+            s.idleSerial += 1
+            effects += [.stopWiggle, .endMove]
+        }
+        func requestHover() {
+            s.hoverSerial += 1
+            guard s.hoverEnabled, !s.hoverSuppressed, s.move == nil, s.visible else { return }
+            effects.append(.resumeHover(s.hoverSerial, s.pointerInside ? 0.15 : 0.2))
+        }
+        func latest() {
+            guard s.enabled else { s.deferredLatest = false; return }
+            guard s.move == nil, s.holds.isEmpty else { s.deferredLatest = true; return }
+            s.deferredLatest = false
+            guard let item = s.displayed, item.valid else { retire(); return }
+            if item.hasImage {
+                let wasVisible = s.visible
+                s.visible = true; present()
+                if !wasVisible { startExpiry() }
+            } else {
+                s.reloadSerial += 1; s.reloading = s.reloadSerial
+                effects.append(.reload(item.id, s.reloadSerial))
+            }
+        }
+        func flush() {
+            guard s.move == nil, s.holds.isEmpty else { return }
+            if let pending = s.pending {
+                s.pending = nil
+                if pending.valid && s.enabled {
+                    if let old = s.displayed?.id { effects.append(.retire(old)) }
+                    s.displayed = pending; s.visible = true; s.enlarged = false; s.deferredShrink = false
+                    s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
+                    startExpiry()
+                } else { effects.append(.retire(pending.id)) }
+            }
+            if s.displayed?.valid == false { retire() }
+            if s.deferredShrink || s.enlarged && s.deferredLayout {
+                s.enlarged = false; s.deferredShrink = false
+                if s.visible { startExpiry() }
+            }
+            if s.lifetime == .paused, !s.enlarged, s.visible { startExpiry() }
+            if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
+            s.deferredLayout = false
+            if s.deferredLatest { latest() }
+            else if s.visible { present() }
+            if s.hoverRequested {
+                s.hoverRequested = false
+                if s.pointerInside { requestHover() }
+            }
+        }
+        switch event.action {
+        case let .arrival(item):
+            guard s.enabled, s.displayed?.id != item.id, s.pending?.id != item.id else { break }
+            // Never change action/geometry authority while any captured gesture owns it.
+            if let pending = s.pending { effects.append(.retire(pending.id)) }
+            s.pending = item
+            flush()
+        case let .holdBegan(kind):
+            s.holds.insert(kind)
+            if s.move == nil, s.pointerInside, s.hoverEnabled, !s.hoverSuppressed, !s.enlarged {
+                s.hoverRequested = true
+            }
+            if s.move != nil { effects.append(.stopWiggle); armIdle() }
+        case let .holdEnded(kind):
+            s.holds.remove(kind)
+            if s.move != nil { armIdle() }
+            flush()
+        case let .displaysChanged(screens, main, custom):
+            s.screens = screens; s.main = main; s.customScreen = custom
+            if let item = s.displayed, item.screen == nil || !screens.contains(item.screen!) {
+                // Retained even when hidden; reconnect cannot undo corner fallback.
+                s.displayed?.screen = main ?? screens.first
+            }
+            if let item = s.pending, item.screen == nil || !screens.contains(item.screen!) {
+                s.pending?.screen = main ?? screens.first
+            }
+            s.deferredLayout = true
+            if s.enlarged {
+                // Even zero screens must consume the forced-shrink lifetime exactly once.
+                s.deferredShrink = true
+                if s.holds.isEmpty && s.move == nil { s.enlarged = false; s.deferredShrink = false; startExpiry() }
+            }
+            if screens.isEmpty || (s.rendered != nil && !screens.contains(state.renderedScreen ?? 0)) { hide() }
+            endMove(restore: true)
+            flush()
+        case let .positionChanged(custom):
+            s.customScreen = custom; s.deferredLayout = true
+            endMove(restore: true); flush()
+        case let .placementChanged(custom):
+            s.customScreen = custom; s.deferredLayout = true; flush()
+        case .layoutRequested:
+            s.deferredLayout = true; flush()
+        case let .moveRequested(origin):
+            guard s.move == nil, !s.screens.isEmpty, !s.holds.contains(.fileGesture) else { break }
+            s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin)
+            s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
+            s.hoverRequested = false; s.hoverSuppressed = true
+            // A paused lifetime remains paused until exit, rather than ticking in Move.
+            s.enlarged = false; s.deferredShrink = false
+            effects += [.invalidateWork, .beginMove(origin), .startWiggle]
+            armIdle()
+        case .moveReady:
+            if s.move?.phase == .entering { s.move?.phase = .armed }
+        case .moveDragged:
+            if s.move?.phase == .armed { s.move?.phase = .dragging }; armIdle()
+        case let .moveCancelled(restore): endMove(restore: restore)
+        case let .moveDropped(ok):
+            guard s.move != nil, s.move?.phase != .ending else { break }
+            // Mark ending before synchronous preference notifications can reenter.
+            endMove(restore: true)
+            if ok { effects.insert(.commitCustom, at: 0) }
+            effects.append(.postStatus(ok ? "" : "Couldn't remember that spot."))
+        case let .moveEnded(pointerInside):
+            guard let move = s.move, move.phase == .ending else { break }
+            s.move = nil; s.pointerInside = pointerInside; s.hoverSuppressed = pointerInside
+            hide()
+            if !move.restore || !s.enabled {
+                if let pending = s.pending { effects.append(.retire(pending.id)) }
+                s.pending = nil; s.deferredLatest = false
+                if !move.restore { retire() }
+            } else {
+                flush()
+            }
+        case .pointerActivity:
+            if s.move != nil { armIdle() }
+        case let .idleFired(token):
+            if s.move != nil && token == s.idleSerial {
+                if s.holds.isEmpty { endMove(restore: true) } else { armIdle() }
+            }
+        case let .expiryFired(token):
+            if case let .running(live, deadline) = s.lifetime, live == token, deadline <= now,
+               s.move == nil, s.holds.isEmpty { expire() }
+        case .hoverEntered:
+            s.pointerInside = true
+            if s.move != nil { armIdle() } else { requestHover() }
+        case .hoverExited:
+            s.pointerInside = false; s.hoverSuppressed = false; s.hoverRequested = false
+            effects.append(.stopWiggle)
+            if s.move != nil { armIdle() } else { requestHover() }
+        case let .hoverElapsed(token):
+            guard token == s.hoverSerial, s.move == nil, s.hoverEnabled, !s.hoverSuppressed else { break }
+            if !s.holds.isEmpty { s.hoverRequested = s.pointerInside; s.deferredShrink = !s.pointerInside && s.enlarged; break }
+            if s.pointerInside, s.visible, s.displayed?.valid == true, !s.enlarged, !s.screens.isEmpty {
+                cancelExpiry(); s.lifetime = .paused; s.enlarged = true; present()
+            } else if !s.pointerInside, s.enlarged {
+                s.enlarged = false; startExpiry(); present()
+            }
+        case .showLatest: latest()
+        case let .reloadCompleted(id, token, valid):
+            guard token == s.reloading, token == s.reloadSerial, s.displayed?.id == id, s.enabled else { break }
+            s.reloading = nil
+            if !valid { retire(); break }
+            s.displayed?.hasImage = true
+            // A newly established hold can defer completion just like the initial request.
+            s.deferredLatest = true; flush()
+        case let .settingsChanged(enabled, duration, hover):
+            let switchedOff = s.enabled && !enabled
+            let changedDuration = s.duration != duration
+            s.enabled = enabled; s.duration = max(0, duration); s.hoverEnabled = hover
+            if switchedOff {
+                s.deferredLatest = false
+                endMove(restore: false)
+                if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
+                retire()
+            } else if changedDuration, s.move == nil, s.visible, !s.enlarged { startExpiry() }
+            if !hover && s.enlarged { s.deferredShrink = true; flush() }
+        case .folderChanged:
+            s.deferredLatest = false; s.hoverRequested = false
+            s.reloadSerial += 1; s.reloading = nil
+            if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
+            endMove(restore: false); retire()
+        case .dismiss:
+            if s.move == nil { retire() }
+        case let .validity(id, valid):
+            if s.displayed?.id == id { s.displayed?.valid = valid }
+            if s.pending?.id == id { s.pending?.valid = valid }
+            if !valid, s.move != nil, s.displayed?.id == id { s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile) }
+        }
+        return (s, effects)
+    }
+}

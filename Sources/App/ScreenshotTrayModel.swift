@@ -271,13 +271,25 @@ extension ScreenshotTrayModel {
         let v = point.v.isFinite ? min(1, max(0, point.v)) : 0
         return Rect(x: area.x + u * max(0, area.width - fit.width), y: area.y + v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
     }
-    static func inverseDrop(rest: Rect, visible: Rect, display: UUID?) -> CustomPoint? {
+    static func inverseDrop(rest: Rect, visible: Rect, display: UUID?, intrinsicSize: Size? = nil) -> CustomPoint? {
         guard display != nil, [rest.x, rest.y, rest.width, rest.height, visible.x, visible.y, visible.width, visible.height].allSatisfy({ $0.isFinite }),
               rest.width >= 0, rest.height >= 0, visible.width >= 0, visible.height >= 0 else { return nil }
-        let area = customArea(size: Size(width: rest.width, height: rest.height), visible: visible)
-        let dx = max(0, area.width - rest.width), dy = max(0, area.height - rest.height)
+        let size = intrinsicSize ?? Size(width: rest.width, height: rest.height)
+        guard [size.width, size.height].allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        let area = customArea(size: size, visible: visible)
+        let fit = fitted(size, in: area)
+        let dx = max(0, area.width - fit.width), dy = max(0, area.height - fit.height)
         return CustomPoint(u: dx > 0 ? min(1, max(0, (rest.x - area.x) / dx)) : 0,
                            v: dy > 0 ? min(1, max(0, (rest.y - area.y) / dy)) : 0)
+    }
+    // Separate noninteractive move hint; keep its complete frame inside the safe area.
+    static func moveHintFrame(tray: Rect, visible: Rect) -> Rect {
+        let width = min(220, max(0, visible.width)), height = min(24, max(0, visible.height))
+        let x = min(max(tray.x + tray.width / 2 - width / 2, visible.x), visible.x + visible.width - width)
+        let above = tray.y + tray.height + 8
+        let proposedY = above + height <= visible.y + visible.height ? above : tray.y - height - 8
+        let y = min(max(proposedY, visible.y), visible.y + visible.height - height)
+        return Rect(x: x, y: y, width: width, height: height)
     }
     static func dropDisplay(rest: Rect, pointer: Rect, displays: [Display]) -> Int? {
         let cx = rest.x + rest.width / 2, cy = rest.y + rest.height / 2
