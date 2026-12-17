@@ -181,7 +181,7 @@ enum ScreenshotTrayModel {
     static func expired(deadline: Date, now: Date) -> Bool { deadline <= now }
     static func showLatestAvailable(_ enabled: Bool, _ itemExists: Bool) -> Bool { enabled && itemExists }
     static func isNewer(birth: Date, name: String, than oldBirth: Date, oldName: String) -> Bool {
-        birth == oldBirth ? name > oldName : birth > oldBirth
+        birth == oldBirth ? ScreenshotWatcherModel.orderingName(name) > ScreenshotWatcherModel.orderingName(oldName) : birth > oldBirth
     }
     static func expiryIsCurrent(itemID: UUID, expectedID: UUID, token: UUID, expectedToken: UUID) -> Bool {
         itemID == expectedID && token == expectedToken

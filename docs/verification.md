@@ -214,6 +214,7 @@ follows the active capture folder.
 | Held second click | MAC-PENDING | Hold the second mouse-down beyond the first click deadline; no Open occurs, release reveals only once. |
 | File replacement during actions | MAC-PENDING | Open A's menu, replace its path with B (also test inode reuse with changed birth date); Open, Reveal, copy, staging and Trash refuse B. |
 | Folder vnode recovery and content polling | MAC-PENDING | Enable with folder missing, then create it; baseline only, later arrivals work. Rename/recreate at same path; vnode reattaches, fresh baseline. Finish a pending write with no directory changes; 0.5 s checks decode it. |
+| Default macOS screenshot name (slice 9) | MAC-PENDING | Take a real screenshot with macOS default naming (U+202F before AM/PM) into the watched folder; the tray shows it. |
 | Small image and wide image scaling | MAC-PENDING | 32 pt image rests at 72 pt and enlarges to display cap; 1000×500 on 1200×800 reaches 480×240. |
 | Restart drag cleanup | MAC-PENDING | Relaunch one hour after staging; remaining 23-hour cleanup runs without another restart. |
 | Duration and observer ownership | MAC-PENDING | Type 0 with no selected preset: Until I dismiss it is selected. Repeatedly create/release Appearance views; released status labels receive no notifications. |

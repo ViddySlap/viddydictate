@@ -1,7 +1,7 @@
 import Foundation
 
 enum ScreenshotWatcherModel {
-    static let filenamePattern = #"^(?:Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:png|jpg|jpeg|heic|tiff)|Screen Recording \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?: (?:AM|PM))?(?: \(\d+\))?\.(?:mov|mp4))\z"#
+    static let filenamePattern = #"^(?:Screenshot \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?:[ \x{202F}\x{00A0}](?:AM|PM))?(?: \(\d+\))?\.(?:png|jpg|jpeg|heic|tiff)|Screen Recording \d{4}-\d{2}-\d{2} at \d{1,2}\.\d{2}\.\d{2}(?:[ \x{202F}\x{00A0}](?:AM|PM))?(?: \(\d+\))?\.(?:mov|mp4))\z"#
     struct Identity: Hashable, Comparable {
         let inode: UInt64
         let name: String
@@ -43,7 +43,12 @@ enum ScreenshotWatcherModel {
         let live = existing.subtracting(handled)
         return (handled.intersection(existing), pending.intersection(live).union(live))
     }
+    // Compare naming styles equally without changing the actual file identity/path.
+    static func orderingName(_ name: String) -> String {
+        name.replacingOccurrences(of: "\u{202F}", with: " ")
+            .replacingOccurrences(of: "\u{00A0}", with: " ")
+    }
     static func latest<T>(_ items: [T], birth: (T) -> Date, name: (T) -> String) -> T? {
-        items.sorted { birth($0) == birth($1) ? name($0) > name($1) : birth($0) > birth($1) }.first
+        items.sorted { birth($0) == birth($1) ? orderingName(name($0)) > orderingName(name($1)) : birth($0) > birth($1) }.first
     }
 }

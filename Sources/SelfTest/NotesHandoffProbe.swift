@@ -15,6 +15,9 @@ extension NotesProbe {
         try? fm.createDirectory(at: mediaDir, withIntermediateDirectories: true)
         let video = mediaDir.appendingPathComponent("Multi-window-bug.mov")
         let screenshot = mediaDir.appendingPathComponent("Screenshot 2.png")
+        let defaultScreenshotName = "Screenshot 2026-12-16 at 5.21.02\u{202F}PM.png"
+        check("macOS default screenshot name uses a narrow no-break space",
+              ScreenshotWatcherModel.accepts(defaultScreenshotName))
         try? Data([0x00, 0x01]).write(to: video)
         try? Data([0x89, 0x50]).write(to: screenshot)
         _ = store.addAttachment(noteId: sourceId, fileURL: video)

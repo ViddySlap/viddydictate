@@ -47,6 +47,23 @@ check((try? FileManager.default.contentsOfDirectory(at:fixture,includingProperti
 check(ScreenshotFolder.resolve(home:testHome,defaults:nil,custom:"")?.path == "/tmp/vdtray-home/Desktop", "automatic Desktop unchanged")
 print("PASS custom screenshot folder resolution and unavailable listings")
 defaults.removePersistentDomain(forName:suite)
+// Swift escapes construct real Unicode characters, rather than regex/source spellings.
+let narrowPM = "Screenshot 2026-12-16 at 5.21.02\u{202F}PM.png"
+let narrowAM = "Screenshot 2026-12-16 at 5.21.02\u{202F}AM.png"
+for name in [narrowPM, narrowAM,
+             "Screenshot 2026-12-16 at 5.21.02 PM.png",
+             "Screenshot 2026-12-16 at 5.21.02\u{00A0}PM.png",
+             "Screenshot 2026-12-16 at 5.21.02\u{202F}PM (2).png",
+             "Screenshot 2026-12-16 at 17.21.02.png"] {
+    check(ScreenshotWatcherModel.accepts(name), "accepted separator variant: \(name)")
+}
+let narrowRecording = "Screen Recording 2026-12-16 at 5.21.02\u{202F}PM.mov"
+check(ScreenshotWatcherModel.accepts(narrowRecording) && ScreenshotWatcherModel.isRecording(narrowRecording), "U+202F recording accepted and classified")
+for name in ["Screenshot 2026-12-16 at 5.21.02XPM.png", narrowPM + "junk",
+             "Screenshot 2026-12-16 at 5.21.02 PM.txt"] {
+    check(!ScreenshotWatcherModel.accepts(name), "rejected invalid separator/suffix: \(name)")
+}
+print("PASS U+202F screenshot accepted: \(narrowPM) (AM, plain space, U+00A0, duplicate, 24-hour and recording also pass)")
 check(ScreenshotWatcherModel.accepts("Screenshot 2026-12-11 at 4.35.12 PM.png"), "accepted screenshot")
 check(ScreenshotWatcherModel.accepts("Screenshot 2026-12-11 at 4.35.12 PM (2).png"), "accepted numbered")
 check(!ScreenshotWatcherModel.accepts("Screenshot notes.png"), "reject notes")
@@ -72,6 +89,14 @@ check(live.pending == ids, "reconcile pending")
 struct D { let date: Date; let name: String }
 let tie = Date(timeIntervalSince1970: 5)
 check(ScreenshotWatcherModel.latest([D(date:tie,name:"a"),D(date:tie,name:"z")], birth:{$0.date}, name:{$0.name})?.name == "z", "latest tie name")
+let earlierNarrow = "Screenshot 2026-12-16 at 5.21.02\u{202F}AM.png"
+let laterPlain = "Screenshot 2026-12-16 at 5.21.02 PM.png"
+let earlierNBSP = "Screenshot 2026-12-16 at 5.21.02\u{00A0}AM.png"
+for earlier in [earlierNarrow, earlierNBSP] {
+    check(ScreenshotTrayModel.isNewer(birth:tie,name:laterPlain,than:tie,oldName:earlier), "mixed separator watermark ordering")
+    check(!ScreenshotTrayModel.isNewer(birth:tie,name:earlier,than:tie,oldName:laterPlain), "mixed separator reverse watermark ordering")
+    check(ScreenshotWatcherModel.latest([D(date:tie,name:earlier),D(date:tie,name:laterPlain)], birth:{$0.date}, name:{$0.name})?.name == laterPlain, "mixed separator latest ordering")
+}
 let size = ScreenshotTrayModel.hoverSize(width:1000,height:500,visibleWidth:1200,visibleHeight:800)
 check(size.width == 480 && size.height == 240, "hover cap")
 let rect = ScreenshotTrayModel.placement(size:.init(width:72,height:72), visible:.init(x:0,y:0,width:800,height:600), corner:.lowerRight)
