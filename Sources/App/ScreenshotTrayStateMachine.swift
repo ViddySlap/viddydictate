@@ -190,13 +190,14 @@ enum ScreenshotTrayStateMachine {
                 } else { effects.append(.retire(pending.id)) }
             }
             if s.displayed?.valid == false, s.reloading == nil { retire() }
+            // Judge the retained deadline before any deferred setting can replace it.
+            if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
             if s.deferredShrink || s.enlarged && s.deferredLayout {
                 s.enlarged = false; s.deferredShrink = false
                 if s.visible { startExpiry() }
             }
             if s.visible, !s.enlarged, s.displayed != nil,
                s.durationChangedDuringMove || (s.duration > 0 && s.lifetime == .none) { startExpiry() }
-            if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
             s.deferredLayout = false
             if s.deferredLatest { latest() }
             else if s.visible { present() }

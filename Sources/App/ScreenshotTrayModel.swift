@@ -213,8 +213,9 @@ extension ScreenshotTrayModel {
             guard let payload else { return }
             writable = false
             guard PropertyListSerialization.propertyList(payload, isValidFor: .binary),
-                  let map = payload as? [String: Any],
-                  let version = map["version"] as? NSNumber, version.doubleValue == 1,
+                  let map = payload as? [String: Any] else { return }
+            if map.isEmpty { writable = true; return }
+            guard let version = map["version"] as? NSNumber, version.doubleValue == 1,
                   CFGetTypeID(version) != CFBooleanGetTypeID(),
                   let records = map["displays"] as? [String: Any] else { return }
             writable = true

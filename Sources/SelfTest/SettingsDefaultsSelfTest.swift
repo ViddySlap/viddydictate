@@ -50,15 +50,21 @@ enum SettingsDefaultsSelfTest {
     }
 
     private static func checkTrayPositionDefaults(_ reporter: SelfTestReporter) {
-        let oldHover = Settings.screenshotTrayHoverEnlarge
-        let oldLocations = Settings.screenshotTrayCustomLocations
-        let oldCorner = Settings.screenshotTrayCorner
-        defer {
-            Settings.screenshotTrayHoverEnlarge = oldHover
-            Settings.screenshotTrayCustomLocations = oldLocations
-            Settings.screenshotTrayCorner = oldCorner
+        guard let appDomain = Bundle.main.bundleIdentifier else {
+            reporter.record("tray position test requires an identifiable defaults domain", false)
+            return
         }
-        let domain = "test.viddydictate.selftest.tray-position"
+        let keys = ["screenshotTrayHoverEnlarge", "screenshotTrayCustomPositions",
+                    "screenshotTrayCustomDisplayUUID", "screenshotTrayCorner"]
+        // Preserve raw persistent values, not decoded fallbacks or registration values.
+        let stored = UserDefaults.standard.persistentDomain(forName: appDomain) ?? [:]
+        defer {
+            for key in keys {
+                if let value = stored[key] { UserDefaults.standard.set(value, forKey: key) }
+                else { UserDefaults.standard.removeObject(forKey: key) }
+            }
+        }
+        let domain = "test.viddydictate.selftest.tray-position." + UUID().uuidString
         let defaults = UserDefaults(suiteName: domain)!
         defaults.removePersistentDomain(forName: domain)
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -77,6 +83,8 @@ enum SettingsDefaultsSelfTest {
                 defaults.string(forKey: "screenshotTrayCustomDisplayUUID") == "saved-identity" &&
                 defaults.dictionary(forKey: "screenshotTrayCustomPositions")?["version"] as? Int == 1)
         }
+        // Reset only after capturing the original raw tuple, even if it is unsupported.
+        Settings.resetScreenshotTrayPosition()
         for choice in [true, false] {
             Settings.screenshotTrayHoverEnlarge = choice
             let id = UUID()

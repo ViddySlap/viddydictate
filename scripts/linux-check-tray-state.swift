@@ -500,6 +500,48 @@ enum TrayStateMachineChecks {
                 }
             }
         }
+        sequence("M57 elapsed Move deadline precedes duration edit (t=1/5/6/7)") { r in
+            r = Run(duration: 5); r.arrive()
+            r.now = 1; r.move()
+            let oldLifetime = r.state.lifetime
+            r.send(.expiryFired(r.state.expirySerial), at:5)
+            r.send(.settingsChanged(enabled:true,duration:10,hover:true), at:6)
+            check(r.state.lifetime == oldLifetime, "M57 edit retains old running deadline during Move")
+            r.now = 7; r.finish()
+            check(!r.state.visible && r.state.rendered == nil && r.state.lifetime == .none && r.state.displayed?.hasImage == false, "M57 Esc at t=7 expires old item")
+            check(!r.effects.contains { if case .startExpiry = $0 { return true }; return false }, "M57 elapsed item never schedules replacement expiry")
+        }
+        for duration in [0.0, 10.0] {
+            sequence("M57 elapsed deadline without timer callback or with invalid pending") { r in
+                r = Run(duration: 5); r.arrive(); r.now = 1; r.move()
+                r.arrive(b); r.send(.validity(b, false))
+                r.send(.settingsChanged(enabled:true,duration:duration,hover:false), at:6)
+                r.now = 7; r.send(.moveDropped(ok:true)); r.send(.moveEnded)
+                check(!r.state.visible && r.state.lifetime == .none && r.state.pending == nil, "M57 elapsed clock expires even without callback and with invalid pending")
+            }
+        }
+        for before in [0.0, 5.0] {
+            sequence("M57 alive duration edit schedules once on exit") { r in
+                r = Run(duration: before); r.arrive(); r.now = 1; r.move()
+                r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:2)
+                r.now = 3; r.finish()
+                if case let .running(_, deadline) = r.state.lifetime {
+                    check(r.state.visible && deadline == 13, "M57 alive item uses edited duration on exit")
+                } else { check(false, "M57 alive item must have a deadline") }
+                let lifetime = r.state.lifetime
+                r.send(.layoutRequested, at:4)
+                check(r.state.lifetime == lifetime, "M57 alive edit is consumed once")
+            }
+        }
+        sequence("M57 valid pending arrival gets its own lifetime after old expiry") { r in
+            r = Run(duration: 5); r.arrive(); r.now = 1; r.move()
+            r.send(.expiryFired(r.state.expirySerial), at:5)
+            r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:6)
+            r.arrive(b); r.now = 7; r.finish()
+            if case let .running(_, deadline) = r.state.lifetime {
+                check(r.state.visible && r.state.rendered == b && deadline == 17, "M57 new arrival owns a full edited duration")
+            } else { check(false, "M57 valid pending item needs expiry") }
+        }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
             var presentations = 0
