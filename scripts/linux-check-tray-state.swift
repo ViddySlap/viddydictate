@@ -524,6 +524,29 @@ enum TrayStateMachineChecks {
             r.send(.holdEnded(.press), at:10)
             check(!r.state.visible && r.state.rendered == nil && r.state.lifetime == .none, "edit and release keep item gone")
         }
+        sequence("M60 infinite item survives repeated Moves after preference edit") { r in
+            r = Run(duration:0); r.arrive(); r.move()
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true), at:1)
+            r.now=2; r.finish(); r.now=3; r.move(); r.now=4; r.finish()
+            check(r.state.displayed?.id == a && r.state.visible && r.state.lifetime == .none, "second exit retains indefinite presented duration")
+            r.send(.hoverExited); r.enlarge(); r.send(.hoverExited)
+            r.send(.hoverElapsed(r.state.hoverSerial), at:5)
+            check(r.state.lifetime == .none, "hover shrink also uses presented duration")
+            r.send(.showLatest, at:6)
+            check(r.state.displayed?.presentedDuration == 5 && r.state.lifetime == .running(token:r.state.expirySerial,deadline:11), "Show latest presents using current preference")
+        }
+        sequence("M60 finite item retains ten seconds; new arrival uses infinite") { r in
+            r = Run(duration:10); r.arrive(); r.move()
+            r.send(.settingsChanged(enabled:true,duration:0,hover:true), at:1)
+            r.now=2; r.finish(); r.move(); r.now=3; r.finish()
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:10), "repeated exits preserve original deadline")
+            r.send(.hoverExited); r.enlarge(); r.move(); r.now=4; r.finish()
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:14), "paused exit uses item's ten seconds")
+            r.arrive(b)
+            check(r.state.displayed?.presentedDuration == 0 && r.state.lifetime == .none, "new arrival receives infinite preference")
+            r.move(); r.now=20; r.finish()
+            check(r.state.visible && r.state.lifetime == .none, "new item's Move retains infinite duration")
+        }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
             var presentations = 0

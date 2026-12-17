@@ -17,11 +17,12 @@ enum ScreenshotTrayStateMachine {
         var screen: ScreenID?
         var valid = true
         var hasImage = true
+        // Assigned on adoption or Show latest; relayout and Move never change it.
+        var presentedDuration: TimeInterval = 0
     }
     struct Move: Equatable {
         let id: UInt64
         let origin: Origin
-        let duration: TimeInterval
         var exited = false
         var phase: MovePhase = .entering
         var restore = true
@@ -121,8 +122,8 @@ enum ScreenshotTrayStateMachine {
             s.lifetime = .none
             effects.append(.cancelExpiry)
         }
-        func startExpiry(_ duration: TimeInterval? = nil) {
-            let duration = duration ?? s.duration
+        func startExpiry() {
+            let duration = s.displayed?.presentedDuration ?? 0
             cancelExpiry()
             if duration > 0 {
                 s.lifetime = .running(token: s.expirySerial, deadline: now + duration)
@@ -159,7 +160,7 @@ enum ScreenshotTrayStateMachine {
             if restore, s.enabled, s.visible {
                 if case let .running(_, deadline) = s.lifetime {
                     if deadline <= now { expire() }
-                } else { startExpiry(move.duration) }
+                } else { startExpiry() }
             }
             effects += [.stopWiggle, .endMove]
         }
@@ -177,9 +178,10 @@ enum ScreenshotTrayStateMachine {
                 return
             }
             if item.hasImage {
-                let wasVisible = s.visible
+                let presentedDuration = s.duration
+                s.displayed?.presentedDuration = presentedDuration
                 s.visible = true; present()
-                if !wasVisible { startExpiry() }
+                if !s.enlarged { startExpiry() }
             } else {
                 s.reloadSerial += 1; s.reloading = s.reloadSerial
                 effects.append(.reload(item.id, s.reloadSerial))
@@ -191,7 +193,11 @@ enum ScreenshotTrayStateMachine {
                 s.pending = nil
                 if pending.valid && s.enabled {
                     if let old = s.displayed?.id { effects.append(.retire(old)) }
-                    s.displayed = pending; s.visible = true; s.enlarged = false; s.deferredShrink = false
+                    s.displayed = pending
+                    let presentedDuration = s.duration
+                    s.displayed?.presentedDuration = presentedDuration
+                    s.deferredLatest = false
+                    s.visible = true; s.enlarged = false; s.deferredShrink = false
                     s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
                     startExpiry()
                 } else { effects.append(.retire(pending.id)) }
@@ -255,7 +261,7 @@ enum ScreenshotTrayStateMachine {
             s.deferredLayout = true; flush()
         case let .moveRequested(origin):
             guard s.move == nil, !s.screens.isEmpty, !s.holds.contains(.externalDrag) else { break }
-            s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin, duration: s.duration)
+            s.moveSerial += 1; s.move = Move(id: s.moveSerial, origin: origin)
             s.reloadSerial += 1; s.reloading = nil; s.hoverSerial += 1
             s.hoverRequested = false; s.hoverSuppressed = true
             // Shrink now; a paused lifetime starts only at exit.
@@ -328,15 +334,12 @@ enum ScreenshotTrayStateMachine {
             s.deferredLatest = true; flush()
         case let .settingsChanged(enabled, duration, hover):
             let switchedOff = s.enabled && !enabled
-            let changedDuration = s.duration != duration
             s.enabled = enabled; s.duration = max(0, duration); s.hoverEnabled = hover
             if switchedOff {
                 s.deferredLatest = false
                 endMove(restore: false)
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
                 retire()
-            } else if changedDuration, s.move == nil, s.visible, !s.enlarged {
-                startExpiry()
             }
             if !hover && s.enlarged { s.deferredShrink = true; flush() }
         case .watchingDisabled:
