@@ -26,6 +26,29 @@ check(!locations.commit(display: nil, point: .init(u: 0, v: 0)) && locations == 
 for bad in [Double.nan, Double.infinity, -0.1, 1.1] {
     check(!locations.commit(display: displayB, point: .init(u: bad, v: 0.5)) && locations == prior, "invalid drop preserves tuple")
 }
+// M55: mimic the Settings transaction; rejection leaves the raw payload and selection intact.
+let validPayload: [String: Any] = ["version": 1, "displays": [displayA.uuidString: ["u": 0.2, "v": 0.3]]]
+for (name, original, accepted) in [
+    ("absent", nil, true),
+    ("valid v1", validPayload as Any?, true),
+    ("version 2", ["version": 2, "displays": [displayA.uuidString: ["u": 0.2, "v": 0.3]]] as Any?, false),
+    ("wrong type", "unreadable" as Any?, false),
+    ("malformed entries", ["version": 1, "displays": ["bad": ["u": 0, "v": 0]]] as Any?, false)
+] {
+    var stored = original
+    var selection = "lowerLeft", last = displayA.uuidString
+    var candidate = ScreenshotTrayModel.CustomLocations(payload: stored, lastDisplay: last)
+    let ok = candidate.commit(display: displayB, point: .init(u: 1, v: 0))
+    if ok { stored = candidate.payload; last = candidate.lastDisplay!.uuidString; selection = "custom" }
+    check(ok == accepted, "M55 acceptance " + name)
+    if accepted {
+        var expected = original == nil ? ScreenshotTrayModel.CustomLocations() : ScreenshotTrayModel.CustomLocations(payload: validPayload, lastDisplay: displayA.uuidString)
+        check(expected.commit(display: displayB, point: .init(u: 1, v: 0)), "M55 expected commit")
+        check((try! JSONSerialization.data(withJSONObject: stored!, options: [.sortedKeys])) == (try! JSONSerialization.data(withJSONObject: expected.payload, options: [.sortedKeys])) && last == displayB.uuidString && selection == "custom", "M55 stored payload " + name)
+    } else {
+        check((try! JSONSerialization.data(withJSONObject: stored!, options: [.sortedKeys, .fragmentsAllowed])) == (try! JSONSerialization.data(withJSONObject: original!, options: [.sortedKeys, .fragmentsAllowed])) && last == displayA.uuidString && selection == "lowerLeft", "M55 preserved payload " + name)
+    }
+}
 let frame = ScreenshotTrayModel.customFrame(size: restSize, visible: safe, point: .init(u: 0.25, v: 0.75))
 let inverse = ScreenshotTrayModel.inverseDrop(rest: frame, visible: safe, display: displayA)!
 check(abs(inverse.u - 0.25) < 0.000001 && abs(inverse.v - 0.75) < 0.000001, "negative desktop inverse roundtrip")

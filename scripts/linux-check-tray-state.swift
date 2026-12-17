@@ -485,6 +485,21 @@ enum TrayStateMachineChecks {
                 check(!r.state.visible && r.state.lifetime == .none, "elapsed entry lifetime expires without renewal")
             }
         }
+        for (before, after) in [(0.0, 5.0), (5.0, 0.0), (5.0, 10.0)] {
+            for drop in [false, true] {
+                sequence("M54 duration change during Move Esc/drop") { r in
+                    r = Run(duration: before); r.arrive(); r.move(.settings(1))
+                    r.send(.settingsChanged(enabled:true,duration:after,hover:true), at:2)
+                    if drop { r.send(.moveDropped(ok:true)); r.send(.moveEnded) } else { r.finish() }
+                    if after == 0 { check(r.state.lifetime == .none, "M54 current infinite duration") }
+                    else if case let .running(_, deadline) = r.state.lifetime {
+                        check(deadline == 2 + after, "M54 current finite duration starts on exit")
+                    } else { check(false, "M54 missing exit deadline") }
+                    r.send(.layoutRequested, at:3)
+                    if after > 0, case let .running(_, deadline) = r.state.lifetime { check(deadline == 2 + after, "M54 no repeated restart") }
+                }
+            }
+        }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
             var presentations = 0

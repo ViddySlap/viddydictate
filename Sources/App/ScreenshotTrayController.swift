@@ -399,7 +399,7 @@ final class ScreenshotTrayController {
             dropCandidate=(id,point)
         }
         validateItems()
-        send(.moveDropped(ok:dropCandidate != nil))
+        send(.moveDropped(ok:dropCandidate != nil && Settings.screenshotTrayCustomLocations.writable))
     }
     private func endMove(restore:Bool = true) { validateItems(); send(.moveCancelled(restore:restore)) }
     private func resolvedCustomScreen() -> UInt32? {

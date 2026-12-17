@@ -203,34 +203,38 @@ extension ScreenshotTrayModel {
     struct CustomLocations: Equatable {
         var displays: [UUID: CustomPoint] = [:]
         var lastDisplay: UUID?
+        private(set) var writable = true
         init(displays: [UUID: CustomPoint] = [:], lastDisplay: UUID? = nil) {
             self.displays = displays.filter { $0.value.valid }
             self.lastDisplay = lastDisplay
         }
         init(payload: Any?, lastDisplay: String) {
             self.init()
-            guard let map = payload as? [String: Any],
+            guard let payload else { return }
+            writable = false
+            guard PropertyListSerialization.propertyList(payload, isValidFor: .binary),
+                  let map = payload as? [String: Any],
                   let version = map["version"] as? NSNumber, version.doubleValue == 1,
                   CFGetTypeID(version) != CFBooleanGetTypeID(),
                   let records = map["displays"] as? [String: Any] else { return }
+            writable = true
             for (key, value) in records {
                 guard let id = UUID(uuidString: key), let record = value as? [String: Any],
                       let u = record["u"] as? NSNumber, let v = record["v"] as? NSNumber,
-                      CFGetTypeID(u) != CFBooleanGetTypeID(), CFGetTypeID(v) != CFBooleanGetTypeID() else { continue }
+                      CFGetTypeID(u) != CFBooleanGetTypeID(), CFGetTypeID(v) != CFBooleanGetTypeID() else { writable = false; continue }
                 let point = CustomPoint(u: u.doubleValue, v: v.doubleValue)
-                if point.valid { displays[id] = point }
+                if point.valid { displays[id] = point } else { writable = false }
             }
             if let id = UUID(uuidString: lastDisplay), displays[id] != nil { self.lastDisplay = id }
         }
         var payload: [String: Any] {
-            guard !displays.isEmpty else { return [:] }
             return ["version": 1, "displays": Dictionary(uniqueKeysWithValues: displays.map {
                 ($0.key.uuidString, ["u": $0.value.u, "v": $0.value.v])
             })]
         }
         // A failed candidate has no mutation, including to the last-display selection.
         mutating func commit(display: UUID?, point: CustomPoint) -> Bool {
-            guard let display, point.valid else { return false }
+            guard writable, let display, point.valid else { return false }
             displays[display] = point
             lastDisplay = display
             return true

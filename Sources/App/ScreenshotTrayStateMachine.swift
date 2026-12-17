@@ -39,6 +39,7 @@ enum ScreenshotTrayStateMachine {
         var customScreen: ScreenID?
         var enabled = true
         var duration: TimeInterval = 5
+        var durationChangedDuringMove = false
         var hoverEnabled = false
         var enlarged = false
         var pointerInside = false
@@ -120,6 +121,7 @@ enum ScreenshotTrayStateMachine {
             effects.append(.cancelExpiry)
         }
         func startExpiry() {
+            s.durationChangedDuringMove = false
             cancelExpiry()
             if s.duration > 0 {
                 s.lifetime = .running(token: s.expirySerial, deadline: now + s.duration)
@@ -192,6 +194,8 @@ enum ScreenshotTrayStateMachine {
                 s.enlarged = false; s.deferredShrink = false
                 if s.visible { startExpiry() }
             }
+            if s.visible, !s.enlarged, s.displayed != nil,
+               s.durationChangedDuringMove || (s.duration > 0 && s.lifetime == .none) { startExpiry() }
             if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
             s.deferredLayout = false
             if s.deferredLatest { latest() }
@@ -325,7 +329,10 @@ enum ScreenshotTrayStateMachine {
                 endMove(restore: false)
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
                 retire()
-            } else if changedDuration, s.move == nil, s.visible, !s.enlarged { startExpiry() }
+            } else if changedDuration {
+                if s.move != nil { s.durationChangedDuringMove = true }
+                else if s.visible, !s.enlarged { startExpiry() }
+            }
             if !hover && s.enlarged { s.deferredShrink = true; flush() }
         case .watchingDisabled:
             s.holds.removeAll(); s.deferredLayout = false

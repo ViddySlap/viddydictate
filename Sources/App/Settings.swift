@@ -210,7 +210,7 @@ enum Settings {
         static let screenshotTrayDurationSeconds = 60
         static let screenshotTrayFolderPath = ""
         static let screenshotTrayCorner = "lowerRight"
-        static let screenshotTrayCustomPositions: [String: Any] = [:]
+        static let screenshotTrayCustomPositions: [String: Any] = ["version": 1, "displays": [String: Any]()]
         static let screenshotTrayCustomDisplayUUID = ""
         static let screenshotTrayHoverEnlarge = false
         static let screenshotTrayCleanup = false
@@ -608,8 +608,9 @@ enum Settings {
     static var screenshotTrayFolderPath: String { get { d.string(forKey: K.screenshotTrayFolderPath) ?? Defaults.screenshotTrayFolderPath } set { d.set(newValue, forKey: K.screenshotTrayFolderPath); notify() } }
     static var screenshotTrayCorner: String { get { ScreenshotTrayModel.position(d.string(forKey: K.screenshotTrayCorner) ?? "lowerRight").rawValue } set { d.set(ScreenshotTrayModel.position(newValue).rawValue, forKey: K.screenshotTrayCorner); notify() } }
     static var screenshotTrayCustomLocations: ScreenshotTrayModel.CustomLocations {
-        get { ScreenshotTrayModel.CustomLocations(payload: d.dictionary(forKey: K.screenshotTrayCustomPositions), lastDisplay: d.string(forKey: K.screenshotTrayCustomDisplayUUID) ?? "") }
+        get { ScreenshotTrayModel.CustomLocations(payload: d.object(forKey: K.screenshotTrayCustomPositions), lastDisplay: d.string(forKey: K.screenshotTrayCustomDisplayUUID) ?? "") }
         set {
+            guard screenshotTrayCustomLocations.writable, newValue.writable else { return }
             d.set(newValue.payload, forKey: K.screenshotTrayCustomPositions)
             d.set(newValue.lastDisplay?.uuidString ?? "", forKey: K.screenshotTrayCustomDisplayUUID)
             notify()
