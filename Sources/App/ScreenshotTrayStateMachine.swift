@@ -17,7 +17,8 @@ enum ScreenshotTrayStateMachine {
         var screen: ScreenID?
         var valid = true
         var hasImage = true
-        // Assigned on adoption or Show latest; relayout and Move never change it.
+        // Assigned on adoption, Show latest or a live duration edit outside Move.
+        // Relayout and Move never change it.
         var presentedDuration: TimeInterval = 0
     }
     struct Move: Equatable {
@@ -334,12 +335,24 @@ enum ScreenshotTrayStateMachine {
             s.deferredLatest = true; flush()
         case let .settingsChanged(enabled, duration, hover):
             let switchedOff = s.enabled && !enabled
+            let durationChanged = s.duration != max(0, duration)
             s.enabled = enabled; s.duration = max(0, duration); s.hoverEnabled = hover
             if switchedOff {
                 s.deferredLatest = false
                 endMove(restore: false)
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
                 retire()
+            }
+            if durationChanged, s.move == nil, s.displayed != nil {
+                let presentedDuration = s.duration
+                s.displayed?.presentedDuration = presentedDuration
+                // Base live-edit rule: cancel the old timer, then restart a full
+                // duration from now only for a visible, non-enlarged item.
+                if s.visible && !s.enlarged { startExpiry() }
+                else {
+                    cancelExpiry()
+                    if s.enlarged { s.lifetime = .paused }
+                }
             }
             if !hover && s.enlarged { s.deferredShrink = true; flush() }
         case .watchingDisabled:

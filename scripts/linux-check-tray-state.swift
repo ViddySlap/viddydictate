@@ -547,6 +547,49 @@ enum TrayStateMachineChecks {
             r.move(); r.now=20; r.finish()
             check(r.state.visible && r.state.lifetime == .none, "new item's Move retains infinite duration")
         }
+        sequence("M61a finite to infinite outside Move") { r in
+            r = Run(duration:10); r.arrive()
+            let stale = r.state.expirySerial
+            r.send(.settingsChanged(enabled:true,duration:0,hover:true), at:2)
+            check(r.effects.contains(.cancelExpiry) && r.state.displayed?.presentedDuration == 0, "edit cancels and updates carried duration")
+            r.send(.expiryFired(stale), at:10); r.send(.expiryFired(stale), at:100)
+            check(r.state.visible && r.state.lifetime == .none, "stale deadline cannot hide indefinite item")
+        }
+        sequence("M61b infinite to finite restarts full duration") { r in
+            r = Run(duration:0); r.arrive()
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true), at:2)
+            check(r.state.displayed?.presentedDuration == 5 && r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "base full duration begins at edit")
+            r.send(.expiryFired(r.state.expirySerial), at:7)
+            check(!r.state.visible, "expires at edit plus five")
+        }
+        sequence("M61c same duration is silent") { r in
+            r = Run(duration:10); r.arrive()
+            let before = r.state
+            r.send(.settingsChanged(enabled:true,duration:10,hover:true), at:2)
+            check(r.state == before && r.effects.isEmpty, "unrelated notification changes nothing")
+        }
+        sequence("M61d edit during Move and ending leaves item untouched") { r in
+            r = Run(duration:10); r.arrive(); r.move()
+            let item = r.state.displayed, lifetime = r.state.lifetime
+            r.send(.settingsChanged(enabled:true,duration:0,hover:true), at:2)
+            r.send(.holdBegan(.press)); r.send(.moveCancelled(restore:true), at:3)
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true), at:4)
+            check(r.state.displayed == item && r.state.lifetime == lifetime, "armed and ending edits preserve item and deadline")
+        }
+        sequence("M61e edit after Move applies and carries into later Move") { r in
+            r = Run(duration:10); r.arrive(); r.move(); r.now=1; r.finish()
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true), at:2)
+            check(r.state.displayed?.presentedDuration == 5 && r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "post-Move edit restarts full five")
+            r.send(.hoverExited); r.enlarge(); r.move(); r.now=3; r.finish()
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:8), "later paused Move uses edited carried duration")
+        }
+        sequence("M61 enlarged edit stays paused until shrink") { r in
+            r = Run(duration:10); r.arrive(); r.enlarge()
+            r.send(.settingsChanged(enabled:true,duration:5,hover:true), at:2)
+            check(r.state.enlarged && r.state.lifetime == .paused && r.state.displayed?.presentedDuration == 5, "edit preserves enlargement pause")
+            r.send(.hoverExited); r.send(.hoverElapsed(r.state.hoverSerial), at:3)
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:8), "shrink starts edited full duration")
+        }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
             var presentations = 0
