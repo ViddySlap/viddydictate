@@ -340,12 +340,10 @@ enum ScreenshotTrayStateMachine {
             if s.displayed?.id == id { s.displayed?.valid = valid }
             if s.pending?.id == id { s.pending?.valid = valid }
             if !valid, s.move != nil {
-                // A concrete identity check, unlike failed enumeration, proves
-                // this file cannot be restored. Keep only the placement tile.
-                if s.pending?.id == id { effects.append(.retire(id)); s.pending = nil }
+                // A failed open cannot distinguish lost access from replacement.
+                // Retain both identities and the deadline for exit revalidation;
+                // a later successful check restores validity, as after listing failure.
                 if s.displayed?.id == id {
-                    effects.append(.retire(id)); s.displayed = nil; s.visible = false
-                    cancelExpiry()
                     s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile)
                 }
             }

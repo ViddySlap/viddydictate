@@ -327,9 +327,55 @@ enum TrayStateMachineChecks {
             check(restore.state.displayed?.id == a && restore.state.lifetime == saved, "invalid B falls back to revalidated A with original deadline")
             var gone=Run(); gone.arrive(); gone.move(); gone.arrive(b); gone.send(.listingFailed)
             gone.send(.validity(a,false)); gone.send(.validity(b,false))
-            check(gone.state.displayed == nil && gone.state.pending == nil, "successful listing retires missing identities immediately")
+            check(gone.state.displayed?.id == a && gone.state.pending?.id == b, "failed opens retain unverified identities until exit")
             gone.finish()
             check(gone.state.displayed == nil && gone.state.pending == nil && !gone.state.visible, "missing identities retire on exit")
+        }
+        sequence("M48 transient failed open recovers before drop") { _ in
+            for listingFailure in [false, true] {
+                for failedID in [a, b] {
+                    var r=Run(); r.arrive(); let lifetime=r.state.lifetime
+                    r.move(); r.arrive(b)
+                    if listingFailure { r.send(.listingFailed) }
+                    for _ in 0..<3 {
+                        r.send(.validity(failedID,false))
+                        check(!r.effects.contains(.retire(failedID)), "repeated failed opens do not retire during Move")
+                        check(r.state.displayed?.id == a && r.state.pending?.id == b && r.state.lifetime == lifetime, "Move retains identities and A deadline")
+                    }
+                    r.send(.validity(a,true)); r.send(.validity(b,true))
+                    check(r.state.displayed?.valid == true && r.state.pending?.valid == true, "successful checks restore validity")
+                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded(pointerInside:false))
+                    check(r.state.displayed?.id == b && r.state.rendered == b, "recovered newest B promotes on drop")
+                    check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "recovered B receives full lifetime")
+                }
+            }
+        }
+        sequence("M48 failed open persists until drop") { _ in
+            for listingFailure in [false, true] {
+                for aValid in [false, true] {
+                    var r=Run(); r.arrive(); let lifetime=r.state.lifetime
+                    r.move(); r.arrive(b)
+                    for _ in 0..<3 {
+                        if listingFailure { r.send(.listingFailed) }
+                        r.send(.validity(a,aValid)); r.send(.validity(b,false))
+                    }
+                    r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded(pointerInside:false))
+                    check(r.effects.contains(.retire(b)), "unreadable B retired at exit")
+                    check(r.state.pending == nil && r.state.displayed?.id == (aValid ? a : nil), "exit restores only valid A or removes tile")
+                    if aValid { check(r.state.lifetime == lifetime, "surviving A keeps original deadline") }
+                    else { check(r.state.rendered == nil && !r.state.visible, "neither valid removes tile") }
+                }
+            }
+        }
+        sequence("M48 identity really changed at drop") { r in
+            // The shell's identity comparison yields false for a readable replacement,
+            // just as for a failed open. Only matching the recorded identity is valid.
+            r.arrive(); let lifetime=r.state.lifetime; r.move(); r.arrive(b)
+            r.send(.validity(b,false)); r.send(.validity(b,false))
+            check(r.state.pending?.id == b, "changed identity remains unverified during Move")
+            r.send(.moveDropped(ok:true)); r.send(.validity(a,true)); r.send(.validity(b,false))
+            r.send(.moveEnded(pointerInside:false))
+            check(r.effects.contains(.retire(b)) && r.state.displayed?.id == a && r.state.lifetime == lifetime, "replacement cannot promote; original A resumes")
         }
         sequence("S7 early expiry callback rearms remaining monotonic interval") { r in
             r.arrive(); let token=r.state.expirySerial
