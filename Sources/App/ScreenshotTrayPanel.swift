@@ -61,7 +61,8 @@ private final class TrayInteractiveView: NSView {
     var moveHeld=false
     private var pressed=false
     private var menuHeld=false
-    var interactionHeld: Bool { pressed || menuHeld || externalDrag || dragEvent != nil }
+    private var closeHeld=false
+    var interactionHeld: Bool { pressed || closeHeld || menuHeld || externalDrag || dragEvent != nil }
     private var moving=false
     private var moveOrigin=NSPoint.zero
     private var movePointer=NSPoint.zero
@@ -109,6 +110,11 @@ private final class TrayInteractiveView: NSView {
         imageView.frame=bounds; imageView.autoresizingMask=[.width,.height]; imageView.imageScaling = .scaleProportionallyUpOrDown; addSubview(imageView)
         playBadge.textColor = .white; playBadge.backgroundColor = NSColor.black.withAlphaComponent(0.65); playBadge.drawsBackground = true; playBadge.alignment = .center; playBadge.font = .boldSystemFont(ofSize:18); playBadge.isBezeled = false; playBadge.isHidden = true; playBadge.frame = NSRect(x:bounds.midX-16,y:bounds.midY-16,width:32,height:32); playBadge.autoresizingMask=[.minXMargin,.maxXMargin,.minYMargin,.maxYMargin]; addSubview(playBadge)
         closeButton.frame=NSRect(x:bounds.maxX-24,y:bounds.maxY-24,width:22,height:22); closeButton.autoresizingMask=[.minXMargin,.minYMargin]
+        closeButton.onTracking = { [weak self] held in
+            guard let self else { return }
+            self.closeHeld=held
+            if !held { self.onHoldEnded?() }
+        }
         closeButton.bezelStyle = .smallSquare; closeButton.isHidden=true; closeButton.captureAction = { [weak self] in
             guard let self, let target=self.target else { return {} }
             let token=UUID(), epoch=self.generation
@@ -129,7 +135,7 @@ private final class TrayInteractiveView: NSView {
     }
     private func invalidateGesture() { gestureID=nil; dragEvent=nil; downTarget=nil; onGestureInvalidated?() }
     func resetInteractions() { invalidateGesture(); pendingClicks.removeAll(); clicks = .init(); generation=UUID(); clickSerial += 1; closeToken=UUID(); previousClickSerial=nil }
-    func clearDisplay() { invalidateGesture(); target=nil; imageView.image=nil; playBadge.isHidden=true }
+    func clearDisplay() { invalidateGesture(); target=nil; imageView.image=nil; playBadge.isHidden=true; needsDisplay=true }
     func show(image:NSImage,target:ScreenshotTrayModel.GestureTarget,isRecording:Bool) {
         if self.target?.id != target.id {
             // Cancel staged drags while preserving the pressed item's click through mouse-up.
@@ -138,7 +144,7 @@ private final class TrayInteractiveView: NSView {
         self.target=target; imageView.image=image; playBadge.isHidden = !isRecording; closeButton.isHidden=true
     }
     override func mouseEntered(with event:NSEvent) { if !moving { closeButton.isHidden=false; onHover?(true) } }
-    override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; if !moving { onHover?(false) } }
+    override func mouseExited(with event:NSEvent) { stopWiggle(); closeButton.isHidden=true; if !moving { onHover?(false) } }
     override func mouseDown(with event:NSEvent) {
         pressed=true
         if moving { stopWiggle(); moveHeld=true; window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(); return }
@@ -242,8 +248,11 @@ private final class TrayDragSource:NSObject,NSDraggingSource {
 // NSButton tracks through mouse-up in a nested event loop. Capture before entering it.
 private final class TrayCloseButton: NSButton {
     var captureAction: (() -> (() -> Void))?
+    var onTracking: ((Bool) -> Void)?
     private var capturedAction: (() -> Void)?
     override func mouseDown(with event:NSEvent) {
+        onTracking?(true)
+        defer { capturedAction=nil; onTracking?(false) }
         capturedAction=captureAction?()
         target=self; action=#selector(fireCapturedAction)
         super.mouseDown(with:event)

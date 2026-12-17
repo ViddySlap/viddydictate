@@ -29,12 +29,12 @@ final class ScreenshotTrayController {
         }
     }
     private func updatePlacementStatus() {
-        if placementFailure { placementStatus="Couldn't remember that spot"; return }
+        let failure = placementFailure ? "Couldn't remember that spot. " : ""
         guard Settings.screenshotTrayCorner == "custom",
-              let saved=Settings.screenshotTrayCustomLocations.lastDisplay else { placementStatus=""; return }
+              let saved=Settings.screenshotTrayCustomLocations.lastDisplay else { placementStatus=failure; return }
         if let screen=availableScreens().first(where:{ identity($0)==saved }) {
-            placementStatus="Custom · " + screen.localizedName
-        } else { placementStatus="Saved display unavailable; using saved position on Main display" }
+            placementStatus=failure + "Custom · " + screen.localizedName
+        } else { placementStatus=failure + (mainScreen() == nil ? "Saved display unavailable; no displays available" : "Saved display unavailable; using saved position on Main display") }
     }
     private var moving=false
     private var pending: LiveItem?
@@ -91,7 +91,11 @@ final class ScreenshotTrayController {
         }
         panel.onMoveDrop = { [weak self] in self?.dropMove() }
         panel.onMoveActivity = { [weak self] in self?.armMoveTimeout() }
-        panel.onHoldEnded = { [weak self] in if self?.pendingLayout == true { self?.relayout() } }
+        panel.onHoldEnded = { [weak self] in
+            guard let self, !self.panel.interactionHeld else { return }
+            if self.pendingLayout { self.relayout() }
+            if self.deferredLatest, !self.moving { self.deferredLatest=false; self.showLatest() }
+        }
         screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in self?.endMove(); self?.relayout() }
         spaceObserver=NSWorkspace.shared.notificationCenter.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main) { [weak self] _ in self?.relayout() }
         sweepStagedCopies()
@@ -120,10 +124,10 @@ final class ScreenshotTrayController {
         stop()
     }
     func start() { sync() }
-    func cancelPendingCleanupForTermination() { endMove(); cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
+    func cancelPendingCleanupForTermination() { endMove(restore:false); cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
     func stop() {
         dispatchPrecondition(condition:.onQueue(.main))
-        endMove(); pending=nil
+        endMove(restore:false); pending=nil
         generation=UUID(); cleanupLedger.cancelAll(); dragFacts.removeAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
         retireCurrent(); watermark = .init()
     }
@@ -139,7 +143,8 @@ final class ScreenshotTrayController {
         if watcher == nil || configuredFolder != resolved { installWatcher(at:resolved) }
     }
     func showLatest() {
-        if moving { deferredLatest=true; return }
+        guard Settings.screenshotTrayEnabled else { deferredLatest=false; return }
+        if moving || panel.interactionHeld { deferredLatest=true; return }
         guard let item=current, valid(item) else { retireCurrent(); return }
         if item.image != nil {
             let wasVisible=item.isVisible
@@ -163,7 +168,9 @@ final class ScreenshotTrayController {
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.generation==epoch,self.reloadToken==token,self.current?.id==target.id else { return }
                 guard let image,self.valid(target) else { self.retireCurrent(); return }
+                guard Settings.screenshotTrayEnabled else { return }
                 self.current?.image=NSImage(cgImage:image,size:.zero)
+                if self.panel.interactionHeld { self.deferredLatest=true; return }
                 if let item=self.current { self.present(item); self.scheduleExpiry(id:item.id) }
             }
         }
@@ -192,19 +199,19 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token else { return }
             ScreenshotFolder.lastListingReadable=nil
             self.activeFolder=folder
-            self.endMove(); self.pending=nil; self.panel.resetInteractions(); self.retireCurrent()
+            self.endMove(restore:false); self.pending=nil; self.panel.resetInteractions(); self.retireCurrent()
             self.watermark.resetForFolderChange()
         }
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
-            self.sync()
+            self.sync(); self.validateMovingImage()
         }
         w.onListing={ [weak self] reportedFolder,ok in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled,
                   reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if !ok { self.endMove(); self.pending=nil; self.retireCurrent() }
+            if !ok { self.endMove(restore:false); self.pending=nil; self.retireCurrent() } else { self.validateMovingImage() }
         }
         watcher=w; w.start()
     }
@@ -254,7 +261,11 @@ final class ScreenshotTrayController {
         return NSRect(x:r.x,y:r.y,width:r.width,height:r.height)
     }
     private func present(_ item:LiveItem) {
-        guard !moving, current?.id==item.id, let image=item.image, let rect=frame(item) else { return }
+        guard Settings.screenshotTrayEnabled, !moving, current?.id==item.id, let image=item.image else { return }
+        // Visibility is presentation intent, retained across holds and missing screens.
+        current?.isVisible=true
+        if panel.interactionHeld { pendingLayout=true; return }
+        guard let rect=frame(item) else { panel.orderOut(nil); return }
         presentedDisplayID=presentationDisplay(item).map { screenID($0) }
         panel.show(image:image,target:item.target,frame:rect,isRecording:item.isRecording); current?.isVisible=true; onAvailabilityChange?(true)
     }
@@ -263,14 +274,23 @@ final class ScreenshotTrayController {
         guard current?.id == id else { return }
         cancelExpiry()
         let seconds=savedDeadline.map { max(0,$0.timeIntervalSinceNow) } ?? TimeInterval(Settings.screenshotTrayDurationSeconds)
+        if let savedDeadline, savedDeadline <= Date() { expire(id:id); return }
         guard seconds>0, let token=current?.token else { return }
         deadline=savedDeadline ?? Date().addingTimeInterval(seconds)
         let epoch=generation
         DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
             guard let self, self.generation==epoch, self.current?.id==id, self.current?.token==token, self.current?.enlarged == false else { return }
             guard !self.moving else { return }
-            self.current?.isVisible=false; self.current?.image=nil; self.hoverToken=UUID(); self.panel.clearDisplay(); self.panel.orderOut(nil); self.onAvailabilityChange?(true)
+            self.expire(id:id)
         }
+    }
+    private func expire(id:UUID) {
+        guard current?.id==id else { return }
+        cancelExpiry(); current?.isVisible=false; current?.image=nil; hoverToken=UUID()
+        panel.clearDisplay(); panel.orderOut(nil); onAvailabilityChange?(true)
+    }
+    private func validateMovingImage() {
+        if moving, let item=current, !valid(item) { panel.clearDisplay() }
     }
     private func cancelExpiry() { current?.token=UUID(); deadline=nil }
     private func dismiss(id:UUID,token:UUID) { guard current?.id==id,current?.token==token else { return }; retireCurrent() }
@@ -289,12 +309,13 @@ final class ScreenshotTrayController {
         }
     }
     private func enlarge(id:UUID) {
-        guard var item=current,item.id==id,item.isVisible,!item.enlarged,valid(item) else { return }
+        guard !panel.interactionHeld, !moving, var item=current,item.id==id,item.isVisible,!item.enlarged,valid(item) else { return }
         cancelExpiry(); item.token=current!.token; item.enlarged=true; current=item
         if let rect=frame(item) { panel.resize(frame:rect,animated:true) }
     }
     private func shrink(id:UUID) {
         guard var item=current,item.id==id,item.enlarged else { return }
+        if panel.interactionHeld { pendingLayout=true; return }
         item.enlarged=false; current=item
         if let rect=frame(item) { panel.resize(frame:rect,animated:true) }
         scheduleExpiry(id:id)
@@ -378,16 +399,20 @@ final class ScreenshotTrayController {
         endMove()
         placementFailure = !success; updatePlacementStatus()
     }
-    private func endMove() {
+    private func endMove(restore:Bool = true) {
         guard moving else { return }
         moving=false; moveTimer?.invalidate(); moveTimer=nil
         if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
         if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
         panel.setMoving(false)
+        panel.orderOut(nil)
+        guard restore, Settings.screenshotTrayEnabled else {
+            pending=nil; deferredLatest=false; panel.clearDisplay(); updatePlacementStatus(); return
+        }
         let newest=pending; pending=nil
         if let newest, Settings.screenshotTrayEnabled, valid(newest) { current=newest; present(newest); scheduleExpiry(id:newest.id) }
         else if let item=current, valid(item), item.isVisible, Settings.screenshotTrayEnabled {
-            if let deadline, deadline <= Date() { current?.isVisible=false; current?.image=nil; panel.clearDisplay(); panel.orderOut(nil) }
+            if let deadline, deadline <= Date() { expire(id:item.id) }
             else {
                 let savedDeadline=deadline
                 present(item)
@@ -420,8 +445,8 @@ final class ScreenshotTrayController {
             return
         }
         pendingLayout=false
-        guard var item=current, item.isVisible else { return }
         if availableScreens().isEmpty { panel.orderOut(nil); return }
+        guard var item=current, item.isVisible else { return }
         if item.enlarged {
             item.enlarged=false; current=item
             present(item); scheduleExpiry(id:item.id)

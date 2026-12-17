@@ -347,7 +347,9 @@ The following rows describe required acceptance work, not implemented behavior c
 
 ### Repair A — current Settings guide (2026-12-17, supersedes Slice 10 historical guidance above)
 
-The head tree exposes Move tray, Custom, and Beside Dock in Position. Settings > Appearance
+The head tree exposes Move tray and five Position choices: Lower right, Lower left,
+Upper right, Upper left, and Custom. Beside Dock is deferred to the second design slice
+and is not exposed in this tree. Settings > Appearance
 has Place the tray now and Reset position. Position and Place remain available with Show new
 screenshots off; Reset is disabled only when no custom display records exist. Placement does
 not enable the watcher. Place passes the Settings window's screen to the shared move flow.
@@ -355,7 +357,7 @@ Custom identifies the saved display by its presentation name (UUID remains the i
 The card reads retained controller placement status at construction and follows status,
 settings, and screen changes, including failures that occurred before Settings opened.
 Tray settings opens Appearance and scrolls the tray card into view. Earlier statements that
-Custom/Move are unexposed, buttons follow enabled state, Beside Dock is absent/deferred, or
+Custom/Move are unexposed, buttons follow enabled state, or
 tray-card scrolling is unimplemented describe historical slices and do not describe this tree.
 
 | Repair A acceptance | State | Required evidence on macOS 26 and 27 |
@@ -387,3 +389,28 @@ Only controller/panel/AppDelegate/model and Linux tray cases changed by this rep
 | S1 | Corner helper discarded inset | Sources/App/ScreenshotTrayModel.swift:173 | Threads inset into reducible safe-area helper. Linux explicit-30-point and reduced-margin cases pass. |
 
 Checks: Swift 6.4.2 `swiftc -parse` on all four owned Swift files rc=0; same with `-D SELFTEST` rc=0. `bash scripts/linux-check-tray.sh` rc=0, including new ownership/inset cases. `bash scripts/linux-check-clippop.sh` rc=0 (25 checks). `git diff --check` rc=0. Mac runtime, AppKit typecheck, cursor/animation, timer and display topology checks above remain MAC-PENDING.
+
+### Judge 2 Repair A — S2 / S3 (2026-12-17)
+
+| Finding | State | Cause, repair and evidence |
+|---|---|---|
+| S2 current Position guide | MAC-PENDING | Prior guide claimed the deferred Dock option was exposed. Current guide now lists Lower right, Lower left, Upper right, Upper left, Custom, and explicitly defers Beside Dock. On macOS 26 and 27 confirm these same five choices in Settings and the tray menu. |
+| S3 Custom status composition | MAC-PENDING | Card and controller both formatted the same healthy summary. Settings now omits only an identical status, preserving distinct failure/fallback text and the full tooltip. On macOS 26 and 27 check connected Custom names appear once, failure before Settings opens remains visible, unplug/reconnect refreshes fallback/summary, and long text is readable in the tooltip. Exercise both an already-open card and reopening Settings. |
+| Repair A Linux checks | PASS | Swift 6.4.2 (/home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc) -parse Sources/App/SettingsWindow.swift rc=0; -parse -D SELFTEST same file rc=0; bash scripts/linux-check-tray.sh rc=0; bash scripts/linux-check-clippop.sh rc=0 (25 checks); git diff --check rc=0. Linux parse does not typecheck or execute AppKit. |
+
+### Judge 2 Repair B — M6, M15–M21 (2026-12-17)
+
+Linux evidence is syntax/model regression evidence only; all AppKit runtime scenarios below remain MAC-PENDING on macOS 26 and 27.
+
+| Finding | Cause | Fix file:line | Proof / remaining verification |
+|---|---|---|---|
+| M6 | Failure status returned before fallback status | Sources/App/ScreenshotTrayController.swift:31 | MAC-PENDING: fail Custom drop on B, unplug B, verify Settings retains failure AND “Saved display unavailable; using saved position on Main display”; no screens reports no displays. Source composes failure and current topology. |
+| M15 | Readable listings never revalidated moving image | Sources/App/ScreenshotTrayController.swift:292 | MAC-PENDING: delete or replace displayed file during Move with readable folder; tick and successful listing clear image/target and redraw neutral tile; exit retires invalid file. |
+| M16 | Mouse exit omitted animation cancellation | Sources/App/ScreenshotTrayPanel.swift:147 | MAC-PENDING: exit during first 540 ms without pressing; both wiggle animations removed immediately. |
+| M17 | NSButton nested tracking bypassed canvas press hold | Sources/App/ScreenshotTrayPanel.swift:254 | MAC-PENDING: hold close button, unplug display, release both inside and outside; closeHeld spans capture and entire super tracking loop, release flushes deferred layout. |
+| M18 | No frame discarded visibility intent and left moving panel ordered in | Sources/App/ScreenshotTrayController.swift:263 | MAC-PENDING: arrival queued in Move, remove all displays, cancel, reconnect with duration zero; exit orders out tile; presentation retains visibility intent across missing screens and holds; reconnect relayout restores newest image. Also test surviving old image and finite duration. |
+| M19 | Elapsed restored deadline returned without expiry after token invalidation | Sources/App/ScreenshotTrayController.swift:273 | MAC-PENDING: cancel at expiry boundary repeatedly; saved deadline checked inside scheduler and elapsed deadline invokes shared expiry immediately; future deadline retains original instant. |
+| M20 | Hover and Show latest bypassed display interaction freeze | Sources/App/ScreenshotTrayController.swift:145 | MAC-PENDING: press fallback Custom A before hover delay, reconnect B, invoke Show latest including asynchronous reload completion; enlarge refuses hold, shrink/present defer layout, latest replays only after all holds end. Verify staging/drag/menu and close-button holds too. |
+| M21 | Move exit replayed latest after disable or retirement | Sources/App/ScreenshotTrayController.swift:402 | MAC-PENDING: defer latest then disable while moving; exit removes tile and clears pending/latest without presenting. showLatest/present/reload completion also gate enabled; stop, termination and folder retirement explicitly suppress restoration. |
+
+Repair B checks: Swift 6.4.2 `swiftc -parse Sources/App/ScreenshotTrayController.swift Sources/App/ScreenshotTrayPanel.swift` rc=0; same with `-D SELFTEST` rc=0. `bash scripts/linux-check-tray.sh` rc=0; `bash scripts/linux-check-clippop.sh` rc=0 (25 checks); `git diff --check` rc=0. No Mac build, install, AppKit typecheck or runtime claim.
