@@ -319,11 +319,16 @@ enum ScreenshotTrayStateMachine {
             if s.displayed != nil { endMove(restore: false); retire() }
         case .listingFailed:
             if s.move != nil {
-                if let id = s.displayed?.id { effects.append(.retire(id)) }
-                s.displayed = nil; s.visible = false; cancelExpiry()
+                // Enumeration failure is not proof of deletion. Retain identities,
+                // images and lifetime for listing/exit validation, but expose no file.
+                s.displayed?.valid = false; s.pending?.valid = false
                 s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile)
+            } else {
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
-            } else { retire() }
+                s.deferredLatest = false
+                s.reloadSerial += 1; s.reloading = nil
+                retire()
+            }
         case .folderChanged:
             s.deferredLatest = false; s.hoverRequested = false
             s.reloadSerial += 1; s.reloading = nil
@@ -334,7 +339,16 @@ enum ScreenshotTrayStateMachine {
         case let .validity(id, valid):
             if s.displayed?.id == id { s.displayed?.valid = valid }
             if s.pending?.id == id { s.pending?.valid = valid }
-            if !valid, s.move != nil, s.displayed?.id == id { s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile) }
+            if !valid, s.move != nil {
+                // A concrete identity check, unlike failed enumeration, proves
+                // this file cannot be restored. Keep only the placement tile.
+                if s.pending?.id == id { effects.append(.retire(id)); s.pending = nil }
+                if s.displayed?.id == id {
+                    effects.append(.retire(id)); s.displayed = nil; s.visible = false
+                    cancelExpiry()
+                    s.rendered = nil; s.renderedScreen = nil; effects.append(.showTile)
+                }
+            }
         }
         return (s, effects)
     }

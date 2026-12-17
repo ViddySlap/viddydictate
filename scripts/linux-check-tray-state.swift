@@ -294,7 +294,7 @@ enum TrayStateMachineChecks {
             r.move(.settings(1)); r.send(.listingFailed); r.send(.listingFailed)
             check(r.state.move?.phase == .armed && r.state.displayed == nil,"neutral placement survives repeated failures")
             var moving=Run(); moving.arrive(); moving.move(); moving.send(.listingFailed)
-            check(moving.state.displayed == nil && moving.state.move?.phase == .armed,"moving real item becomes neutral")
+            check(moving.state.displayed?.id == a && moving.state.displayed?.valid == false && moving.state.rendered == nil && moving.state.move?.phase == .armed,"moving real item becomes neutral")
         }
         sequence("M44 disable discards external drag cleanup evidence") { r in
             var watermark=ScreenshotTrayModel.Watermark(); var facts=[a:1]
@@ -303,6 +303,33 @@ enum TrayStateMachineChecks {
             r.send(.watchingDisabled)
             check(facts[a] == nil,"late drag completion has no evidence to arm cleanup")
             check(r.state.holds.isEmpty && r.state.displayed == nil,"disabled session retires drag interaction and item")
+        }
+        sequence("M45 failed listing retires displayed and held pending") { r in
+            r.arrive(); r.send(.holdBegan(.menu)); r.arrive(b)
+            r.send(.listingFailed)
+            check(r.effects.contains(.retire(a)) && r.effects.contains(.retire(b)), "both ordinary identities retired")
+            r.send(.validity(b,true)); r.send(.holdEnded(.menu))
+            check(r.state.displayed == nil && r.state.pending == nil && !r.state.visible, "accessible retired B cannot promote on release")
+            r.move(.settings(1)); r.send(.listingFailed)
+            check(r.state.move?.phase == .armed, "neutral placement preserved")
+        }
+        sequence("M46 transient Move listing failure retains revalidation identities") { r in
+            r.arrive(); let lifetime=r.state.lifetime
+            r.move(); r.arrive(b); r.send(.listingFailed)
+            check(r.state.displayed?.id == a && r.state.pending?.id == b && r.state.rendered == nil, "unverified identities retained behind neutral tile")
+            check(r.state.lifetime == lifetime, "failure preserves A deadline")
+            r.send(.validity(a,true)); r.send(.validity(b,true)); r.now=2; r.finish()
+            check(r.state.displayed?.id == b && r.state.visible, "recovered listing permits newest B")
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "B gets full lifetime")
+            var restore=Run(); restore.arrive(); let saved=restore.state.lifetime
+            restore.move(); restore.arrive(b); restore.send(.listingFailed)
+            restore.send(.validity(a,true)); restore.send(.validity(b,false)); restore.finish()
+            check(restore.state.displayed?.id == a && restore.state.lifetime == saved, "invalid B falls back to revalidated A with original deadline")
+            var gone=Run(); gone.arrive(); gone.move(); gone.arrive(b); gone.send(.listingFailed)
+            gone.send(.validity(a,false)); gone.send(.validity(b,false))
+            check(gone.state.displayed == nil && gone.state.pending == nil, "successful listing retires missing identities immediately")
+            gone.finish()
+            check(gone.state.displayed == nil && gone.state.pending == nil && !gone.state.visible, "missing identities retire on exit")
         }
         sequence("S7 early expiry callback rearms remaining monotonic interval") { r in
             r.arrive(); let token=r.state.expirySerial

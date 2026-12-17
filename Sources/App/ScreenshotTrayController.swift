@@ -150,7 +150,9 @@ final class ScreenshotTrayController {
         case .cancelExpiry: expiryTimer?.invalidate(); expiryTimer=nil
         case let .startExpiry(token,seconds):
             expiryTimer?.invalidate()
-            expiryTimer=Timer.scheduledTimer(withTimeInterval:seconds,repeats:false) { [weak self] _ in self?.send(.expiryFired(token)) }
+            let timer=Timer(timeInterval:seconds,repeats:false) { [weak self] _ in self?.send(.expiryFired(token)) }
+            expiryTimer=timer
+            RunLoop.main.add(timer,forMode:.common)
         case let .beginMove(origin): beginMove(origin)
         case .endMove:
             moveTimer?.invalidate(); moveTimer=nil
@@ -178,13 +180,14 @@ final class ScreenshotTrayController {
         case .invalidateWork:
             cancelStage(); cleanupLedger.cancelAll(); panel.resetInteractions()
         case let .resumeHover(token,seconds):
-            DispatchQueue.main.asyncAfter(deadline:.now()+seconds) { [weak self] in
+            let timer=Timer(timeInterval:seconds,repeats:false) { [weak self] _ in
                 guard let self, self.machine.hoverSerial == token else { return }
                 self.validateItems()
                 let inside=self.panel.isVisible && self.panel.frame.contains(NSEvent.mouseLocation)
                 if inside != self.machine.pointerInside { self.send(inside ? .hoverEntered : .hoverExited) }
                 self.send(.hoverElapsed(token))
             }
+            RunLoop.main.add(timer,forMode:.common)
         case let .reload(id,token): reload(id:id,token:token)
         case let .armIdle(token,seconds):
             moveTimer?.invalidate()
