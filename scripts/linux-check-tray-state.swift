@@ -88,9 +88,9 @@ enum TrayStateMachineChecks {
             r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.displaysChanged([1,2],main:1,custom:nil))
             r.send(.showLatest); check(r.state.displayed?.screen == 1, "hidden fallback authority retained")
         }
-        sequence("M10 forced shrink resolves lifetime at Move entry") { r in
+        sequence("M10 forced shrink restarts paused lifetime at Move exit") { r in
             r.arrive(); r.enlarge(); r.move(); r.now=6; r.finish()
-            check(!r.state.visible && r.state.lifetime == .none, "entry deadline elapsed during Move; exit expires")
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:11), "paused lifetime starts at exit t=6")
         }
         sequence("M11 enlarged orphan recovers after menu") { r in
             r.arrive(screen:2); r.enlarge(); r.send(.holdBegan(.menu)); r.send(.displaysChanged([1],main:1,custom:nil)); r.send(.holdEnded(.menu))
@@ -212,7 +212,7 @@ enum TrayStateMachineChecks {
         sequence("M33 Place cancels unfinished staging") { r in
             r.arrive(); r.send(.holdBegan(.fileGesture)); r.send(.moveRequested(.settings(1)))
             check(r.effects.contains(.invalidateWork) && r.state.move != nil,"staging is cancellable")
-            r.finish(); r.send(.holdBegan(.externalDrag)); r.send(.moveRequested(.thumbnail))
+            r.finish(); r.send(.holdEnded(.fileGesture)); r.send(.holdBegan(.externalDrag)); r.send(.moveRequested(.thumbnail))
             check(r.state.move == nil,"external drag must finish")
         }
         sequence("M34 unchanged custom preference preserves enlargement") { r in
@@ -471,76 +471,58 @@ enum TrayStateMachineChecks {
             check(r.state.rendered == a && !r.state.enlarged && r.state.hoverSuppressed, "still pointer cannot enlarge restored drop")
             r.send(.hoverExited); r.enlarge(); check(r.state.enlarged, "leave/reenter restores hover")
         }
-        sequence("M53 Esc held press consumes only entry lifetime") { r in
-            for release in [3.0, 8.0] {
-                r = Run(); r.arrive(); r.enlarge(); r.now=1; r.move()
-                let lifetime=r.state.lifetime
-                check(!r.state.enlarged && lifetime != .paused, "Move entry resolves enlarged pause")
-                r.send(.holdBegan(.press)); r.finish()
-                r.send(.holdEnded(.press),at:release)
-                if release < 6 {
-                    check(r.state.lifetime == lifetime && r.state.visible, "unelapsed release retains deadline, never full duration")
-                    r.send(.expiryFired(r.state.expirySerial),at:6)
-                }
-                check(!r.state.visible && r.state.lifetime == .none, "elapsed entry lifetime expires without renewal")
-            }
+        sequence("M53/M58 paused entry, Esc t=2, held release t=10") { r in
+            r.arrive(); r.enlarge(); r.move(.settings(1))
+            check(r.state.lifetime == .paused && !r.state.enlarged, "entry shrinks without starting lifetime")
+            r.send(.settingsChanged(enabled:true,duration:10,hover:true), at:1)
+            r.send(.holdBegan(.press)); r.now=2; r.finish()
+            check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:7), "Esc starts entry five seconds at t=2")
+            r.send(.expiryFired(r.state.expirySerial), at:7)
+            check(!r.state.visible, "expires while button remains held")
+            r.send(.holdEnded(.press), at:10)
+            check(!r.state.visible && r.state.lifetime == .none, "release starts no lifetime")
         }
         for (before, after) in [(0.0, 5.0), (5.0, 0.0), (5.0, 10.0)] {
-            for drop in [false, true] {
-                sequence("M54 duration change during Move Esc/drop") { r in
-                    r = Run(duration: before); r.arrive(); r.move(.settings(1))
-                    r.send(.settingsChanged(enabled:true,duration:after,hover:true), at:2)
-                    if drop { r.send(.moveDropped(ok:true)); r.send(.moveEnded) } else { r.finish() }
-                    if after == 0 { check(r.state.lifetime == .none, "M54 current infinite duration") }
-                    else if case let .running(_, deadline) = r.state.lifetime {
-                        check(deadline == 2 + after, "M54 current finite duration starts on exit")
-                    } else { check(false, "M54 missing exit deadline") }
-                    r.send(.layoutRequested, at:3)
-                    if after > 0, case let .running(_, deadline) = r.state.lifetime { check(deadline == 2 + after, "M54 no repeated restart") }
+            sequence("M54/M57 entry duration survives armed, dragging and held ending edits") { r in
+                r = Run(duration:before); r.arrive(); r.move(.settings(1))
+                let lifetime=r.state.lifetime
+                for action in [M.Action.moveReady, .moveDragged] {
+                    r.send(action); r.send(.settingsChanged(enabled:true,duration:after,hover:false), at:1)
+                    check(r.state.lifetime == lifetime && r.state.displayed?.id == a, "edit leaves shown item unchanged")
                 }
+                r.send(.holdBegan(.press)); r.now=2; r.send(.moveDropped(ok:true)); r.send(.moveEnded)
+                r.send(.settingsChanged(enabled:true,duration:after + 5,hover:false), at:3)
+                r.send(.holdEnded(.press), at:4)
+                check(r.state.lifetime == lifetime, "drop and held release preserve entry lifetime, including indefinite")
+                r.arrive(b)
+                check(r.state.lifetime == .running(token:r.state.expirySerial,deadline:9 + after), "next presentation uses remembered duration")
             }
         }
-        sequence("M57 elapsed Move deadline precedes duration edit (t=1/5/6/7)") { r in
-            r = Run(duration: 5); r.arrive()
-            r.now = 1; r.move()
-            let oldLifetime = r.state.lifetime
+        sequence("M58 original infinite entry, edit t=1, Esc t=2, release t=10") { r in
+            r = Run(duration:0); r.arrive(); r.move(.settings(1))
+            r.send(.settingsChanged(enabled:true,duration:5,hover:false), at:1)
+            r.send(.holdBegan(.press)); r.now=2; r.finish()
+            r.send(.holdEnded(.press), at:10)
+            check(r.state.visible && r.state.lifetime == .none, "addendum 2 preserves infinite entry; edit cannot expire it")
+        }
+        sequence("M57 elapsed deadline without callback, invalid/valid pending") { r in
+            for valid in [false, true] {
+                r = Run(); r.arrive(); r.move(); r.arrive(b); r.send(.validity(b,valid))
+                r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:6)
+                r.now=7; r.finish()
+                if valid {
+                    check(r.state.rendered == b && r.state.lifetime == .running(token:r.state.expirySerial,deadline:17), "new pending item gets remembered duration")
+                } else { check(!r.state.visible && r.state.lifetime == .none, "invalid pending cannot extend elapsed item") }
+            }
+        }
+        sequence("M59 expiry t=5, Esc t=6, edit t=7, release t=10") { r in
+            r.arrive(); r.now=1; r.move(); r.send(.holdBegan(.press))
             r.send(.expiryFired(r.state.expirySerial), at:5)
-            r.send(.settingsChanged(enabled:true,duration:10,hover:true), at:6)
-            check(r.state.lifetime == oldLifetime, "M57 edit retains old running deadline during Move")
-            r.now = 7; r.finish()
-            check(!r.state.visible && r.state.rendered == nil && r.state.lifetime == .none && r.state.displayed?.hasImage == false, "M57 Esc at t=7 expires old item")
-            check(!r.effects.contains { if case .startExpiry = $0 { return true }; return false }, "M57 elapsed item never schedules replacement expiry")
-        }
-        for duration in [0.0, 10.0] {
-            sequence("M57 elapsed deadline without timer callback or with invalid pending") { r in
-                r = Run(duration: 5); r.arrive(); r.now = 1; r.move()
-                r.arrive(b); r.send(.validity(b, false))
-                r.send(.settingsChanged(enabled:true,duration:duration,hover:false), at:6)
-                r.now = 7; r.send(.moveDropped(ok:true)); r.send(.moveEnded)
-                check(!r.state.visible && r.state.lifetime == .none && r.state.pending == nil, "M57 elapsed clock expires even without callback and with invalid pending")
-            }
-        }
-        for before in [0.0, 5.0] {
-            sequence("M57 alive duration edit schedules once on exit") { r in
-                r = Run(duration: before); r.arrive(); r.now = 1; r.move()
-                r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:2)
-                r.now = 3; r.finish()
-                if case let .running(_, deadline) = r.state.lifetime {
-                    check(r.state.visible && deadline == 13, "M57 alive item uses edited duration on exit")
-                } else { check(false, "M57 alive item must have a deadline") }
-                let lifetime = r.state.lifetime
-                r.send(.layoutRequested, at:4)
-                check(r.state.lifetime == lifetime, "M57 alive edit is consumed once")
-            }
-        }
-        sequence("M57 valid pending arrival gets its own lifetime after old expiry") { r in
-            r = Run(duration: 5); r.arrive(); r.now = 1; r.move()
-            r.send(.expiryFired(r.state.expirySerial), at:5)
-            r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:6)
-            r.arrive(b); r.now = 7; r.finish()
-            if case let .running(_, deadline) = r.state.lifetime {
-                check(r.state.visible && r.state.rendered == b && deadline == 17, "M57 new arrival owns a full edited duration")
-            } else { check(false, "M57 valid pending item needs expiry") }
+            r.now=6; r.finish()
+            check(!r.state.visible && r.state.lifetime == .none, "elapsed item expires at Esc despite hold")
+            r.send(.settingsChanged(enabled:true,duration:10,hover:false), at:7)
+            r.send(.holdEnded(.press), at:10)
+            check(!r.state.visible && r.state.rendered == nil && r.state.lifetime == .none, "edit and release keep item gone")
         }
         sequence("S9 unchanged valid ticks are silent; recovery presents once after holds") { r in
             r = Run(duration: 0); r.arrive()
