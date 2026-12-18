@@ -296,14 +296,16 @@ final class ScreenshotTrayController {
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
             if ok {
-                if let retained=self.resume {
+                if self.machine.holds.isEmpty, self.machine.move == nil, let retained=self.resume {
                     self.resume=nil
                     if Settings.screenshotTrayDurationSeconds == 0,
+                       retained.image != nil,
                        retained.url.deletingLastPathComponent().standardizedFileURL == self.activeFolder?.standardizedFileURL,
                        self.valid(retained) {
                         let item=LiveItem(id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording)
                         self.items[item.id]=item
                         self.send(.arrival(.init(id:item.id,screen:self.screenUnderPointer().map { self.screenID($0) })))
+                        return
                     }
                 }
                 self.validateItems()
@@ -547,7 +549,7 @@ final class ScreenshotTrayController {
                   final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
                   final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
                   self.cleanupLedger.markRequested(id) else { return }
-            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); if self.current?.id==id { self.retireCurrent() } }
+            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; if self.current?.id==id { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
     }
