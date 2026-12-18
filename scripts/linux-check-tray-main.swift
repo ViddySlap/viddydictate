@@ -35,6 +35,14 @@ for moving in [false,true] {
 }
 check(ScreenshotTrayModel.presentationLevel(moving:false,position:.lowerRight) == .floating,"D cancel back to corner")
 let tinyFull=ScreenshotTrayModel.Rect(x:0,y:0,width:80,height:60)
+let moveStartDisplay=ScreenshotTrayModel.Display(identity:UUID(),visible:.init(x:0,y:0,width:80,height:100),isMain:true)
+let cornerStart=ScreenshotTrayModel.placement(size:dockSize,visible:moveStartDisplay.visible,corner:.upperRight)
+let moveStart=ScreenshotTrayModel.movePreview(proposal:cornerStart,pointer:.init(x:40,y:80,width:0,height:0),size:dockSize,displays:[moveStartDisplay])!.frame
+check(cornerStart.y + cornerStart.height == 96,"M1 corner starts at top 96")
+check(moveStart.x == 4 && moveStart.y == 56 && moveStart.width == 72 && moveStart.height == 36,"M1 initial Move fits Custom with top 92")
+let moveStartPoint=ScreenshotTrayModel.inverseDrop(rest:moveStart,visible:moveStartDisplay.visible,frame:moveStartDisplay.frame,display:moveStartDisplay.identity,intrinsicSize:dockSize)!
+let moveStartRestored=ScreenshotTrayModel.customFrame(size:dockSize,visible:moveStartDisplay.visible,frame:moveStartDisplay.frame,point:moveStartPoint)
+check(moveStartRestored.x == moveStart.x && moveStartRestored.y == moveStart.y && moveStartRestored.width == moveStart.width && moveStartRestored.height == moveStart.height,"M1 initial preview agrees with drop")
 let tinyArea=ScreenshotTrayModel.customArea(size:dockSize,visible:tinyFull,frame:tinyFull)
 check(tinyArea.x == 4 && tinyArea.y == 4 && tinyArea.width == 72 && tinyArea.height == 48,"D tiny margins reduced before fitting")
 let miniature=ScreenshotTrayModel.Rect(x:0,y:0,width:10,height:5)

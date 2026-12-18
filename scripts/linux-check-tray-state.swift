@@ -53,6 +53,7 @@ enum TrayStateMachineChecks {
             r.arrive(); r.send(.moveRequested(.thumbnail))
             check(r.effects.filter { $0 == .startWiggle }.count == 1, "entry starts once")
             r.send(.moveReady)
+            check(!r.effects.contains(.startWiggle) && !r.effects.contains(.stopWiggle), "ready keeps wiggle")
             for action in [M.Action.hoverExited,.hoverEntered,.holdBegan(.press),.holdEnded(.press),.holdBegan(.press),.moveDragged,.moveDragged] {
                 r.send(action); check(!r.effects.contains(.stopWiggle) && !r.effects.contains(.startWiggle), "click and drag keep wiggle")
             }

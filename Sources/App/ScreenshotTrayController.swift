@@ -169,7 +169,7 @@ final class ScreenshotTrayController {
             moveTimer?.invalidate(); moveTimer=nil
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
-            updatePanelLevel(moving:false)
+            applyLevelFromSelection()
             panel.setMoving(false); panel.orderOut(nil)
             validateItems()
             send(.moveEnded)
@@ -291,6 +291,7 @@ final class ScreenshotTrayController {
     private func settingsChanged() {
         if lastCorner != Settings.screenshotTrayCorner {
             placementFailure=false; send(.positionChanged(custom:resolvedCustomScreen())); lastCorner=Settings.screenshotTrayCorner
+            applyLevelFromSelection()
         }
         send(.settingsChanged(enabled:Settings.screenshotTrayEnabled,duration:TimeInterval(Settings.screenshotTrayDurationSeconds),hover:Settings.screenshotTrayHoverEnlarge))
         if !Settings.screenshotTrayCleanup || !Settings.screenshotTrayEnabled { cleanupLedger.cancelAll() }
@@ -379,6 +380,9 @@ final class ScreenshotTrayController {
         send(.moveRequested(fromThumbnail ? .thumbnail : .settings(screen.map { screenID($0) })))
     }
     private var moveDestination: Int?
+    private func applyLevelFromSelection() {
+        updatePanelLevel(moving:false)
+    }
     private func updatePanelLevel(moving: Bool? = nil) {
         let active=moving ?? (machine.move != nil)
         let position=ScreenshotTrayModel.position(Settings.screenshotTrayCorner)
@@ -390,7 +394,11 @@ final class ScreenshotTrayController {
         moveRestSize=current.flatMap { machine.visible && machine.displayed?.valid == true ? $0.image : nil }
             .map { ScreenshotTrayModel.restSize(width:$0.size.width,height:$0.size.height) } ?? .init(width:72,height:72)
         var start: NSRect?
-        if origin == .thumbnail, panel.isVisible, machine.visible { start=presentedRestFrame }
+        if origin == .thumbnail, panel.isVisible, machine.visible, let rest=presentedRestFrame {
+            let pointer=NSEvent.mouseLocation
+            start=ScreenshotTrayModel.movePreview(proposal:modelRect(rest),
+                pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),size:moveRestSize,displays:displays()).map { rect($0.frame) }
+        }
         if start == nil {
             if let placement=ScreenshotTrayModel.customPlacement(size:moveRestSize,locations:Settings.screenshotTrayCustomLocations,displays:displays()) { start=rect(placement.frame) }
             else {
