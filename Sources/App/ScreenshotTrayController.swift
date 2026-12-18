@@ -49,6 +49,7 @@ final class ScreenshotTrayController {
     }
     var watchedFolder: URL? { activeFolder }
     private var lastCustomLocations = Settings.screenshotTrayCustomLocations
+    private var lastFolderPath = Settings.screenshotTrayFolderPath
     private var lastCorner = Settings.screenshotTrayCorner
     private var escapeMonitor: Any?
     private var globalEscapeMonitor: Any?
@@ -140,6 +141,7 @@ final class ScreenshotTrayController {
     }
     private func apply(_ effect: Machine.Effect) {
         switch effect {
+        case let .log(message): Log.write(message)
         case let .present(id, screenID):
             guard let item=items[id], let image=item.image,
                   let screen=availableScreens().first(where:{ self.screenID($0)==screenID }),
@@ -170,6 +172,7 @@ final class ScreenshotTrayController {
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
             applyLevelFromSelection()
+            if panel.isVisible { Log.write("screenshot tray: hidden (move-ended)") }
             panel.setMoving(false); panel.orderOut(nil)
             validateItems()
             send(.moveEnded)
@@ -222,8 +225,9 @@ final class ScreenshotTrayController {
         }
         guard let resolved=ScreenshotFolder.resolve(custom: Settings.screenshotTrayFolderPath) else {
             ScreenshotFolder.lastListingReadable=false
-            if watcher != nil { stop() }
-            activeFolder=nil; onFolderStatus?(false)
+            if machine.displayed?.presentedDuration == 0 { send(.listingFailed) }
+            else { if watcher != nil { stop() }; activeFolder=nil }
+            onFolderStatus?(false)
             return
         }
         if Machine.watcherTransition(installed:watcher?.folder,requested:resolved) != .unchanged { installWatcher(at:resolved) }
@@ -257,7 +261,11 @@ final class ScreenshotTrayController {
         NSWorkspace.shared.open(folder)
     }
     private func installWatcher(at url:URL) {
-        if Machine.watcherTransition(installed:watcher?.folder,requested:url) == .replace { stop() }
+        if Machine.watcherTransition(installed:watcher?.folder,requested:url) == .replace {
+            if machine.displayed?.presentedDuration == 0 {
+                send(.listingFailed); watcher?.stop(); watcher=nil
+            } else { stop() }
+        }
         generation=UUID()
         ScreenshotFolder.lastListingReadable=nil; activeFolder=url
         let token=generation, w=ScreenshotWatcher(folder:url)
@@ -273,22 +281,28 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token else { return }
             ScreenshotFolder.lastListingReadable=nil; self.activeFolder=folder
             if retiring {
-                self.send(.folderChanged); self.panel.resetInteractions(); self.watermark.resetForFolderChange()
+                self.send(self.machine.displayed?.presentedDuration == 0 ? .listingFailed : .folderChanged)
+                self.panel.resetInteractions(); self.watermark.resetForFolderChange()
             }
         }
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
-            self.sync(); self.validateItems()
+            self.sync()
+            // Indefinite items are settled by the fresh successful listing below.
+            if self.machine.displayed?.presentedDuration != 0 { self.validateItems() }
         }
         w.onListing={ [weak self] reportedFolder,ok in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if ok { self.validateItems() } else { self.send(.listingFailed) }
+            if ok { self.validateItems(confirmedListing:true) } else { self.send(.listingFailed) }
         }
         watcher=w; w.start()
     }
     private func settingsChanged() {
+        if lastFolderPath != Settings.screenshotTrayFolderPath {
+            stop(); lastFolderPath=Settings.screenshotTrayFolderPath
+        }
         if lastCorner != Settings.screenshotTrayCorner {
             placementFailure=false; send(.positionChanged(custom:resolvedCustomScreen())); lastCorner=Settings.screenshotTrayCorner
             applyLevelFromSelection()
@@ -312,12 +326,13 @@ final class ScreenshotTrayController {
     }
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
-    private func validateItems() {
+    private func validateItems(confirmedListing:Bool = false) {
+        if machine.displayed?.presentedDuration == 0, ScreenshotFolder.lastListingReadable != true { return }
         let observations=Machine.observeValidity(machine) { id in
             items[id].map { valid($0) } ?? false
         }
         for id in [machine.displayed?.id,machine.pending?.id].compactMap({ $0 }) {
-            if let result=observations[id] { send(.validity(id,result)) }
+            if let result=observations[id] { send(.validity(id,result,confirmedListing:confirmedListing)) }
         }
     }
     private func retireCurrent() { send(.dismiss) }

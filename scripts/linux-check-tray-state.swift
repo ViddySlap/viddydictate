@@ -787,6 +787,47 @@ enum TrayStateMachineChecks {
             presentations += r.effects.filter { if case .present = $0 { return true }; return false }.count
             check(presentations == 1 && r.state.rendered == a, "S9 recovery emits one presentation")
         }
+        sequence("R25 zero screens then wake revalidates and restores indefinite tile") { r in
+            r = Run(duration:0); r.arrive()
+            r.send(.displaysChanged([],main:nil,custom:nil), at:300)
+            check(r.state.rendered == nil && r.state.visible, "sleep retains visibility intent")
+            r.send(.validity(a,true))
+            r.send(.displaysChanged([1],main:1,custom:nil), at:600)
+            check(r.state.rendered == a && r.state.lifetime == .none, "wake restores indefinitely")
+        }
+        sequence("R25 screen ID changes and Move exit retain indefinite tile") { r in
+            r = Run(duration:0); r.arrive(); r.move()
+            r.send(.displaysChanged([],main:nil,custom:nil)); r.send(.moveEnded)
+            r.send(.validity(a,true))
+            r.send(.displaysChanged([9],main:9,custom:nil), at:600)
+            check(r.state.rendered == a && r.state.renderedScreen == 9 && r.state.lifetime == .none, "Move restores on new screen ID")
+        }
+        sequence("R25 failed listing hides once and valid listing restores") { r in
+            r = Run(duration:0); r.arrive()
+            r.send(.listingFailed, at:300)
+            check(r.state.displayed?.id == a && r.state.rendered == nil, "failure retains item")
+            r.send(.listingFailed)
+            check(!r.effects.contains(where: { if case .log = $0 { return true }; return false }), "repeated failure does not log")
+            r.send(.layoutRequested)
+            check(r.state.rendered == nil, "layout cannot bypass revalidation")
+            r.send(.validity(a,true), at:600)
+            check(r.state.rendered == a && r.state.lifetime == .none, "good listing restores indefinite tile")
+        }
+        sequence("R25 successful listing proves deletion and retires") { r in
+            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
+            r.send(.validity(a,false,confirmedListing:true))
+            check(r.state.displayed == nil && !r.state.visible, "missing identity retires")
+        }
+        sequence("R25 timed listing failure and sleep deadline unchanged") { r in
+            r.arrive(); r.send(.listingFailed)
+            check(r.state.displayed == nil, "timed listing failure retains old retirement behavior")
+            r = Run(duration:10); r.arrive(); let token=r.state.expirySerial
+            r.send(.displaysChanged([],main:nil,custom:nil), at:2)
+            r.send(.validity(a,true)); r.send(.displaysChanged([9],main:9,custom:nil), at:3)
+            check(r.state.lifetime == .running(token:token,deadline:10), "display change preserves timed deadline")
+            r.send(.expiryFired(token), at:10)
+            check(!r.state.visible, "timed expiry still hides")
+        }
         // Exhaust every sequence of length 0...4, from empty and visible initial states.
         let alphabet: [M.Action] = [.arrival(.init(id:b,screen:2)),.holdBegan(.press),.holdEnded(.press),.displaysChanged([],main:nil,custom:nil),.displaysChanged([1],main:1,custom:nil),.moveRequested(.thumbnail),.moveReady,.moveCancelled(restore:true),.moveEnded,.hoverEntered,.hoverExited,.settingsChanged(enabled:false,duration:5,hover:true)]
         var exhaustive = 0
