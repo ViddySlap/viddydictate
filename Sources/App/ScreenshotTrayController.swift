@@ -140,7 +140,6 @@ final class ScreenshotTrayController {
     }
     private func apply(_ effect: Machine.Effect) {
         switch effect {
-        case let .log(message): Log.write(message)
         case let .present(id, screenID):
             guard let item=items[id], let image=item.image,
                   let screen=availableScreens().first(where:{ self.screenID($0)==screenID }),
@@ -153,7 +152,6 @@ final class ScreenshotTrayController {
             } else { panel.show(image:image,target:item.target,frame:frame,isRecording:item.isRecording) }
             presentedEnlarged=machine.enlarged
         case .hideTile:
-            if machine.listingUnavailable { panel.resetInteractions(); cancelStage() }
             panel.orderOut(nil)
             if !machine.visible { panel.clearDisplay() }
         case .showTile: panel.clearDisplay()
@@ -245,7 +243,7 @@ final class ScreenshotTrayController {
             }
             let image=decoded
             DispatchQueue.main.async { [weak self] in
-                guard let self,self.generation==epoch,!self.machine.listingUnavailable,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
+                guard let self,self.generation==epoch,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
                 let valid=self.valid(target)
                 if let image, valid { self.items[id]?.image=NSImage(cgImage:image,size:.zero) }
                 self.send(.reloadCompleted(id,token,valid:valid,hasImage:image != nil))
@@ -286,13 +284,7 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if ok {
-                if self.machine.listingUnavailable {
-                    let observations=Machine.observeValidity(self.machine) { id in self.items[id].map { self.valid($0) } ?? false }
-                    self.send(.listingRecovered(displayedValid:self.machine.displayed.flatMap { observations[$0.id] },
-                                                pendingValid:self.machine.pending.flatMap { observations[$0.id] }))
-                } else { self.validateItems() }
-            } else { self.send(.listingFailed) }
+            if ok { self.validateItems() } else { self.send(.listingFailed) }
         }
         watcher=w; w.start()
     }
@@ -321,7 +313,6 @@ final class ScreenshotTrayController {
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
     private func validateItems() {
-        guard !machine.listingUnavailable else { return }
         let observations=Machine.observeValidity(machine) { id in
             items[id].map { valid($0) } ?? false
         }
@@ -350,7 +341,6 @@ final class ScreenshotTrayController {
         guard machine.enabled, machine.move == nil else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
-        guard !machine.listingUnavailable else { return }
         guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; return }
         switch action {
         case "open": NSWorkspace.shared.open(item.url)
@@ -418,7 +408,7 @@ final class ScreenshotTrayController {
             }
         }
         guard let start else { send(.moveCancelled(restore:true)); return }
-        if machine.listingUnavailable || !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
+        if !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
         moveDestination=nil
         updatePanelLevel(moving:true)
         panel.setFrame(start,display:true); panel.setMoving(true); panel.orderFrontRegardless()
@@ -469,7 +459,7 @@ final class ScreenshotTrayController {
             let staged=Self.makeStage(item,cancellation:cancellation)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation==epoch, self.stageToken==token, !cancellation.isCancelled,
-                      self.current?.id==item.id, self.machine.visible, !self.machine.listingUnavailable,
+                      self.current?.id==item.id, self.machine.visible,
                       let staged else {
                     if let staged { Self.discardStage(staged.copy.url) }
                     Log.write("screenshot tray: drag staging failed or superseded")

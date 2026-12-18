@@ -16,19 +16,16 @@ enum TrayStateMachineChecks {
         }
         mutating func send(_ action: M.Action, at: Double? = nil) {
             if let at { now = at }
-            let recovering: Bool
-            if case .listingRecovered = action { recovering = true }
-            else { recovering = state.deferredRecovery }
             let (next, output) = M.reduce(state, .init(action: action, now: now))
             state = next; effects = output
             if output.contains(where: { if case .beginMove = $0 { return true }; return false }) { starts += 1 }
             if output.contains(.endMove) { ends += 1 }
-            invariant(output, recovering: recovering)
+            invariant(output)
         }
-        func invariant(_ output: [M.Effect], recovering: Bool = false) {
+        func invariant(_ output: [M.Effect]) {
             check(ends <= starts && starts - ends <= 1, "one move starts/ends exactly once")
             check(output.filter { if case .startExpiry = $0 { return true }; return false }.count <= 1, "at most one expiry schedule per event")
-            check(output.filter { if case .present = $0 { return true }; return false }.count <= (recovering ? 2 : 1), "coalesced presentation except displayed-first recovery")
+            check(output.filter { if case .present = $0 { return true }; return false }.count <= 1, "coalesced presentation per event")
             check((state.rendered == nil) == (state.renderedScreen == nil), "rendered item and display agree")
             check(!state.enlarged || state.lifetime == .paused, "enlargement owns paused lifetime")
             check(state.rendered == nil || state.rendered == state.displayed?.id, "frame and action item authority agree")
@@ -37,7 +34,7 @@ enum TrayStateMachineChecks {
             if case let .running(token, _) = state.lifetime { check(token == state.expirySerial, "one live expiry token") }
             for effect in output {
                 if case let .present(id, screen) = effect {
-                    check((id == state.displayed?.id || (recovering && output.contains(.retire(id)))) && state.screens.contains(screen) && state.move == nil && state.holds.isEmpty, "presentation is owned, available and unheld")
+                    check(id == state.displayed?.id && state.screens.contains(screen) && state.move == nil && state.holds.isEmpty, "presentation is owned, available and unheld")
                 }
             }
         }
@@ -51,73 +48,6 @@ enum TrayStateMachineChecks {
         func sequence(_ name: String, _ body: (inout Run) -> Void) {
             var run = Run(); body(&run); count += 1
             print("PASS tray sequence \(name)")
-        }
-        sequence("K1 indefinite outage hides once, retains and recovers") { r in
-            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
-            check(r.state.listingUnavailable && r.state.displayed?.hasImage == true && r.state.rendered == nil, "outage retains pixels")
-            check(r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "one outage hide")
-            r.send(.listingFailed); check(r.effects.isEmpty, "repeat failure is quiet")
-            r.send(.validity(a,false)); check(r.state.displayed?.valid == true, "outage ignores invalidity")
-            r.send(.listingRecovered(displayedValid:true,pendingValid:nil))
-            check(r.state.rendered == a && !r.state.listingUnavailable, "valid recovery presents")
-        }
-        sequence("K2 invalid recovery retires once") { r in
-            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
-            r.send(.listingRecovered(displayedValid:false,pendingValid:nil))
-            check(r.state.displayed == nil && r.effects.filter { $0 == .log("screenshot tray: retired (invalid)") }.count == 1, "invalid recovery retires once")
-            r.send(.listingRecovered(displayedValid:false,pendingValid:nil)); check(r.effects.isEmpty, "repeat recovery quiet")
-        }
-        sequence("K3 pending waits and both identities settle") { r in
-            for pendingValid in [true,false] {
-                r = Run(duration:0); r.arrive(); r.send(.holdBegan(.press)); r.arrive(b)
-                r.send(.listingFailed); r.send(.holdEnded(.press)); r.send(.layoutRequested)
-                check(r.state.displayed?.id == a && r.state.pending?.id == b && r.state.rendered == nil, "no outage promotion")
-                r.send(.listingRecovered(displayedValid:false,pendingValid:pendingValid))
-                check(r.state.pending == nil && r.state.displayed?.id == (pendingValid ? b : nil), "both recovery results applied")
-            }
-        }
-        sequence("K4 Show latest and reload during outage") { r in
-            r = Run(duration:0); r.arrive(); r.send(.listingFailed); r.send(.showLatest)
-            check(r.state.deferredLatest && r.state.rendered == nil, "latest deferred")
-            r.send(.reloadCompleted(a,r.state.reloadSerial,valid:false,hasImage:false))
-            check(r.state.displayed?.hasImage == true, "outage ignores reload")
-            r.send(.listingRecovered(displayedValid:true,pendingValid:nil))
-            check(r.state.rendered == a && !r.state.deferredLatest, "latest served after recovery")
-        }
-        sequence("K5 timed listing failure retains base retirement") { r in
-            r.arrive(); r.send(.listingFailed)
-            check(r.state.displayed == nil && !r.state.listingUnavailable, "timed retirement")
-            check(r.effects.filter { $0 == .log("screenshot tray: retired (listing-failed)") }.count == 1 && r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "one log per transition")
-        }
-        sequence("K6 Move listing failure retains base neutral tile") { r in
-            r = Run(duration:0); r.arrive(); r.move(); r.send(.listingFailed)
-            check(!r.state.listingUnavailable && r.state.displayed?.valid == false && r.effects.contains(.showTile), "Move base behavior")
-            check(r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "Move hide once")
-            r.send(.listingFailed); check(!r.effects.contains(.log("screenshot tray: hidden (listing-failed)")), "Move repeated failure quiet")
-        }
-        sequence("K7 recovery settles displayed before pending, including held recovery") { r in
-            for displayedValid in [true,false] {
-                for pendingValid in [true,false] {
-                    for releaseFirst in [true,false] {
-                        r = Run(duration:0); r.arrive(); r.send(.holdBegan(.press)); r.arrive(b)
-                        r.send(.listingFailed)
-                        if releaseFirst { r.send(.holdEnded(.press)) }
-                        r.send(.listingRecovered(displayedValid:displayedValid,pendingValid:pendingValid))
-                        if !releaseFirst { r.send(.holdEnded(.press)) }
-                        let settled: M.Effect = displayedValid ? .present(a,1) : .log("screenshot tray: retired (invalid)")
-                        check(r.effects.filter { $0 == settled }.count == 1, "displayed settles exactly once")
-                        check(r.effects.contains(.log("screenshot tray: retired (replaced)")) == (displayedValid && pendingValid), "invalid display never logged replaced")
-                        if pendingValid {
-                            check(r.effects.firstIndex(of:settled)! < r.effects.firstIndex(of:.present(b,1))!, "displayed settles before pending presents")
-                        }
-                        check(r.state.displayed?.id == (pendingValid ? b : (displayedValid ? a : nil)), "base pending promotion")
-                    }
-                }
-            }
-        }
-        sequence("K8 explicit dismiss still retires during outage") { r in
-            r = Run(duration:0); r.arrive(); r.send(.listingFailed); r.send(.dismiss)
-            check(r.state.displayed == nil && r.effects.contains(.log("screenshot tray: retired (dismissed)")), "explicit dismissal retires retained item")
         }
         sequence("WIGGLE1 click, drag, release, cancel held") { r in
             r.arrive(); r.send(.moveRequested(.thumbnail))
