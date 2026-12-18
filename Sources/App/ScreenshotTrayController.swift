@@ -289,29 +289,32 @@ final class ScreenshotTrayController {
         }
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
-            self.sync(); self.validateItems()
+            self.sync()
+            if ScreenshotFolder.lastListingReadable == true, self.tryResume() { return }
+            self.validateItems()
         }
         w.onListing={ [weak self] reportedFolder,ok in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
             if ok {
-                if self.machine.holds.isEmpty, self.machine.move == nil, let retained=self.resume {
-                    self.resume=nil
-                    if Settings.screenshotTrayDurationSeconds == 0,
-                       retained.image != nil,
-                       retained.url.deletingLastPathComponent().standardizedFileURL == self.activeFolder?.standardizedFileURL,
-                       self.valid(retained) {
-                        let item=LiveItem(id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording)
-                        self.items[item.id]=item
-                        self.send(.arrival(.init(id:item.id,screen:self.screenUnderPointer().map { self.screenID($0) })))
-                        return
-                    }
-                }
+                if self.tryResume() { return }
                 self.validateItems()
             } else { self.send(.listingFailed) }
         }
         watcher=w; w.start()
+    }
+    private func tryResume() -> Bool {
+        guard machine.holds.isEmpty, machine.move == nil, let retained=resume else { return false }
+        resume=nil
+        guard Settings.screenshotTrayDurationSeconds == 0,
+              retained.image != nil,
+              retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,
+              valid(retained) else { return false }
+        let item=LiveItem(id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording)
+        items[item.id]=item
+        send(.arrival(.init(id:item.id,screen:screenUnderPointer().map { screenID($0) })))
+        return true
     }
     private func settingsChanged() {
         if !Settings.screenshotTrayEnabled || machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil }
@@ -549,7 +552,7 @@ final class ScreenshotTrayController {
                   final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
                   final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
                   self.cleanupLedger.markRequested(id) else { return }
-            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; if self.current?.id==id { self.retireCurrent() } }
+            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; if let current=self.current, current.url == facts.target.url, current.identity == facts.target.identity { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
     }

@@ -100,14 +100,20 @@ enum TrayStateMachineChecks {
             check(r.state.displayed?.presentedDuration == 0 && !r.state.visible && r.state.displayed?.hasImage == false, "hidden duration edit reproduces released pixels")
             r.send(.listingFailed)
             check(!r.effects.contains(.rememberForResume(a)) && r.effects.contains(.retire(a)), "hidden item keeps base retirement")
-            for missing in ["visible", "image", "rendered"] {
+            for missing in ["visible", "image"] {
                 r = Run(duration:0); r.arrive()
                 if missing == "visible" { r.state.visible = false }
                 if missing == "image" { r.state.displayed?.hasImage = false }
-                if missing == "rendered" { r.state.rendered = nil; r.state.renderedScreen = nil }
                 r.send(.listingFailed)
                 check(!r.effects.contains(.rememberForResume(a)), "each pixel prerequisite is required: \(missing)")
             }
+        }
+        sequence("R5c display loss preserves indefinite visibility intent for resume") { r in
+            r = Run(duration:0); r.arrive()
+            r.send(.displaysChanged([],main:nil,custom:nil))
+            check(r.state.visible && r.state.displayed?.hasImage == true && r.state.rendered == nil, "display loss keeps visibility intent and pixels")
+            r.send(.listingFailed)
+            check(r.effects.contains(.rememberForResume(a)) && r.effects.contains(.retire(a)), "unrendered visible item remembers before base retirement")
         }
         sequence("R6 controller resume clearing and guarded fresh arrival source contract") { _ in
             let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -127,18 +133,21 @@ enum TrayStateMachineChecks {
             check(section("private func settingsChanged()", "if lastCorner").contains("machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil }"), "settings clear before other effects")
             let listing=section("w.onListing=", "watcher=w")
             let guardEnd=listing.range(of:"reportedFolder == self.activeFolder else { return }")!.upperBound
-            let take=listing.range(of:"if self.machine.holds.isEmpty, self.machine.move == nil, let retained=self.resume")!
+            let take=listing.range(of:"if self.tryResume() { return }")!
             check(guardEnd < take.lowerBound && listing[..<take.lowerBound].contains("if ok {"), "resume only after base guards and successful listing")
-            let recovery=String(listing[take.lowerBound...])
+            let recovery=section("    private func tryResume() -> Bool {", "    private func settingsChanged()")
             let checks=recovery.components(separatedBy:"let item=LiveItem")[0]
-            check(checks.contains("self.resume=nil") && checks.contains("Settings.screenshotTrayDurationSeconds == 0,") && checks.contains("retained.image != nil,") && checks.contains("retained.url.deletingLastPathComponent().standardizedFileURL == self.activeFolder?.standardizedFileURL,") && checks.contains("self.valid(retained)"), "take and check duration, pixels, folder and identity before arrival")
-            check(recovery.contains("id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording") && recovery.contains("self.items[item.id]=item") && recovery.contains("self.send(.arrival(.init(id:item.id,screen:self.screenUnderPointer().map { self.screenID($0) })))"), "fresh item uses retained payload and normal arrival screen")
-            check(!recovery.contains("watermark") && recovery.components(separatedBy:"self.valid(").count == 2, "no watermark admission and exactly one recovery identity check")
+            check(checks.contains("machine.holds.isEmpty, machine.move == nil, let retained=resume") && checks.contains("resume=nil") && checks.contains("Settings.screenshotTrayDurationSeconds == 0,") && checks.contains("retained.image != nil,") && checks.contains("retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,") && checks.contains("valid(retained)"), "take and check holds, Move, duration, pixels, folder and identity before arrival")
+            check(recovery.contains("id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording") && recovery.contains("items[item.id]=item") && recovery.contains("send(.arrival(.init(id:item.id,screen:screenUnderPointer().map { screenID($0) })))"), "fresh item uses retained payload and normal arrival screen")
+            check(!recovery.contains("watermark") && recovery.components(separatedBy:"valid(").count == 2, "no watermark admission and exactly one recovery identity check")
             check(source.contains("case let .rememberForResume(id): resume=items[id]") && source.contains("case let .log(message): Log.write(message)"), "copy before removal and route reducer logs")
-            // Compile the entire production listing callback and validation method with
-            // counted file-identity/Trash adapters. Do not truncate before validation:
+            // Compile production listing/tick callbacks, recovery, forgetting and validation
+            // with counted file-identity/Trash adapters. Do not truncate before validation:
             // that tail caused the duplicate read in the original R6 blind spot.
             let callback=section("w.onListing=", "\n        watcher=w")
+            let tick=section("w.onTick=", "        w.onListing=")
+            let forgetting=send.components(separatedBy:"        switch action {")[1]
+            let captured=section("        if action == \"dismiss\" || action == \"trash\"", "        guard valid(item)")
             let validation=section("    private func validateItems() {", "    private func retireCurrent()")
             let cleanup=section("            do { try FileManager.default.trashItem(at:facts.target.url", "\n        }\n    }\n    private func scheduleRemoval")
             let fixture = """
@@ -164,16 +173,19 @@ enum TrayStateMachineChecks {
                 var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
                 var generation = UUID(), activeFolder: URL? = URL(fileURLWithPath:"/fixture",isDirectory:true)
                 var onFolderStatus: ((Bool)->Void)?, reads = 0, identityValid = true
-                var listing: ((URL,Bool)->Void)!
+                var listing: ((URL,Bool)->Void)!, tick: (()->Void)!
                 init() {
                     machine.duration = 0; machine.screens = [1]; machine.main = 1
                     let token = generation
+                    tick=
+            """ + tick + """
                     listing=
             """ + callback + """
 
                 }
                 func send(_ action: Machine.Action) {
-                    switch action { case .arrival, .dismiss: resume = nil; default: break }
+                    switch action {
+            """ + forgetting + """
                     let (next,effects) = Machine.reduce(machine,.init(action:action,now:0))
                     machine = next
                     for effect in effects {
@@ -184,14 +196,21 @@ enum TrayStateMachineChecks {
                         }
                     }
                 }
+                func sync() {}
+                func tryResume() -> Bool {
+            """ + recovery + """
+                func capturedAction(_ action:String, item:LiveItem) {
+                    if action == "dismiss" || action == "trash"
+            """ + captured + """
+                }
                 func valid(_ item: LiveItem) -> Bool { reads += 1; return identityValid }
                 func screenUnderPointer() -> UInt32? { 1 }
                 func screenID(_ screen: UInt32) -> UInt32 { screen }
                 func retireCurrent() { send(.dismiss) }
                 func validateItems() {
             """ + validation + """
-                func cleanupTrash(id:UUID, url:URL) {
-                    let facts = (target: (url:url, id:id), copy:0)
+                func cleanupTrash(id:UUID, url:URL, identity:Int = 1) {
+                    let facts = (target: (url:url, id:id, identity:identity), copy:0)
                     do { try FileManager.default.trashItem(at:facts.target.url
             """ + cleanup + """
 
@@ -216,18 +235,39 @@ enum TrayStateMachineChecks {
             h.arrive(); h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false)
             let held = h.resume!.id
             h.recover(); precondition(h.resume?.id == held && h.current == nil && h.machine.pending == nil, "R6 hold preserves slot without queuing")
-            h.send(.holdEnded(.menu)); h.recover()
-            precondition(h.current != nil && h.resume == nil && h.reads == 4, "R6 later unheld listing recovers")
+            h.send(.holdEnded(.menu)); h.tick()
+            precondition(h.current != nil && h.resume == nil && h.reads == 4, "R6 held good listing recovers on next tick after release")
             h.listing(h.activeFolder!,false); h.send(.moveRequested(.settings(1)))
-            h.recover(); precondition(h.resume != nil && h.current == nil && h.reads == 4, "R6 Move defers recovery")
-            h.send(.moveCancelled(restore:true)); h.send(.moveEnded); h.recover()
-            precondition(h.current != nil && h.resume == nil && h.reads == 5, "R6 listing after Move recovers")
-            let cleanupID = h.current!.id, cleanupURL = h.current!.url
+            precondition(h.machine.move != nil && h.resume == nil, "R6 Move starts through production forgetting logic")
+            h.recover(); h.tick()
+            precondition(h.resume == nil && h.current == nil && h.machine.pending == nil && h.reads == 4, "R6 Move listings and ticks do not read or arrive")
+            h.send(.moveCancelled(restore:true)); h.send(.moveEnded); h.recover(); h.tick()
+            precondition(h.current == nil && h.machine.pending == nil && h.resume == nil && h.reads == 4, "R6 after Move no reads or arrival")
+            h.arrive(); let cleanupID = h.current!.id, cleanupURL = h.current!.url
             h.listing(h.activeFolder!,false)
             precondition(h.current == nil && h.resume != nil)
             h.cleanupTrash(id:cleanupID,url:cleanupURL)
             precondition(FileManager.default.trashes == 1 && h.resume == nil && h.current == nil, "R6 delayed cleanup Trash clears retired slot")
-            h.recover(); precondition(h.current == nil && h.reads == 5, "R6 Put Back cannot resume cleanup Trash")
+            h.recover(); h.tick(); precondition(h.current == nil && h.reads == 4, "R6 Put Back cannot resume cleanup Trash")
+            h.arrive(); let beforeRecovery = h.current!
+            h.listing(h.activeFolder!,false); h.recover()
+            precondition(h.current!.id != beforeRecovery.id && h.reads == 5)
+            h.cleanupTrash(id:beforeRecovery.id,url:beforeRecovery.url)
+            precondition(h.current == nil && h.resume == nil, "R6 delayed cleanup retires fresh ID of same file")
+            h.recover(); h.tick()
+            precondition(h.current == nil && h.reads == 5, "R6 Put Back cannot retain recovered cleanup target")
+            for action in ["dismiss", "trash"] {
+                h.arrive(); let captured = h.current!
+                h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false); h.recover()
+                h.capturedAction(action,item:captured)
+                h.send(.holdEnded(.menu)); h.tick(); h.recover()
+                precondition(h.current == nil && h.resume == nil && h.reads == 5, "R6 captured action cancels held recovery")
+            }
+            h.arrive(); h.send(.displaysChanged([],main:nil,custom:nil))
+            h.listing(h.activeFolder!,false); h.recover()
+            precondition(h.current != nil && h.resume == nil && h.reads == 6 && h.machine.rendered == nil)
+            h.send(.displaysChanged([1],main:1,custom:nil))
+            precondition(h.machine.rendered == h.current!.id, "R6 display reconnection renders recovered item")
             print("PASS R6 full listing callback identity counts, holds, Move, pixels and delayed cleanup Trash")
             """
             let scratch=FileManager.default.temporaryDirectory.appendingPathComponent("tray-resume-\(UUID())")

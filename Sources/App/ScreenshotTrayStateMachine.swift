@@ -395,7 +395,7 @@ enum ScreenshotTrayStateMachine {
                 s.deferredLatest = false
                 s.reloadSerial += 1; s.reloading = nil
                 if let item = s.displayed, item.presentedDuration == 0,
-                   s.visible, item.hasImage, s.rendered == item.id {
+                   s.visible, item.hasImage {
                     effects.append(.rememberForResume(item.id))
                 }
                 retire("listing-failed")
