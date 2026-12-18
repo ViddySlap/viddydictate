@@ -49,6 +49,78 @@ enum TrayStateMachineChecks {
             var run = Run(); body(&run); count += 1
             print("PASS tray sequence \(name)")
         }
+        sequence("R1 indefinite listing failure remembers before base retirement once") { r in
+            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
+            check(r.effects.filter { $0 == .rememberForResume(a) }.count == 1, "remember once")
+            check(r.effects.firstIndex(of:.rememberForResume(a))! < r.effects.firstIndex(of:.retire(a))!, "copy before retire")
+            check(r.state.displayed == nil && !r.state.visible && r.state.rendered == nil, "base retirement clears authority")
+            r.send(.listingFailed)
+            check(!r.effects.contains(.rememberForResume(a)) && !r.effects.contains(.retire(a)), "repeated failure cannot remember or retire again")
+            check(!r.effects.contains(.log("screenshot tray: retired (listing-failed)")), "empty retirement is silent")
+        }
+        sequence("R2 timed listing failure keeps base retirement") { r in
+            r.arrive(); r.send(.listingFailed)
+            check(!r.effects.contains(.rememberForResume(a)) && r.effects.contains(.retire(a)), "timed item is retired without resume")
+            check(r.state.displayed == nil && !r.state.visible, "timed base state")
+        }
+        sequence("R3 Move listing failure keeps base neutral tile") { r in
+            r = Run(duration:0); r.arrive(); r.move()
+            let lifetime=r.state.lifetime
+            r.send(.listingFailed)
+            check(r.effects == [.showTile] && r.state.displayed?.id == a && r.state.displayed?.valid == false, "Move retains base identity and neutral pixels")
+            check(r.state.lifetime == lifetime, "Move keeps lifetime")
+        }
+        for word in ["dismissed", "replaced", "invalid", "listing-failed", "folder-changed", "disabled", "move-ended"] {
+            sequence("R4 retire logs once: \(word)") { r in
+                r.arrive()
+                switch word {
+                case "dismissed": r.send(.dismiss)
+                case "replaced": r.arrive(b)
+                case "invalid": r.send(.validity(a,false)); r.send(.layoutRequested)
+                case "listing-failed": r.send(.listingFailed)
+                case "folder-changed": r.send(.folderChanged)
+                case "disabled": r.send(.settingsChanged(enabled:false,duration:5,hover:true))
+                default: r.move(); r.finish(false)
+                }
+                check(r.effects.filter { $0 == .log("screenshot tray: retired (\(word))") }.count == 1, "one log with caller's word")
+                check(r.effects.filter { if case .log = $0 { return true }; return false }.count == 1, "no extra logs")
+            }
+        }
+        sequence("R5 expiration logs hidden once without retirement") { r in
+            r.arrive(); let token=r.state.expirySerial
+            r.send(.expiryFired(token), at:5)
+            check(r.effects.filter { $0 == .log("screenshot tray: hidden (expired)") }.count == 1, "one expiry log")
+            check(!r.effects.contains(.retire(a)) && r.state.displayed?.id == a, "expiry is not retirement")
+            r.send(.expiryFired(token), at:6)
+            check(r.effects.isEmpty, "duplicate expiry is silent")
+        }
+        sequence("R6 controller resume clearing and guarded fresh arrival source contract") { _ in
+            let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+            let source=try! String(contentsOf:root.appendingPathComponent("Sources/App/ScreenshotTrayController.swift"),encoding:.utf8)
+            func section(_ start:String, _ end:String) -> String {
+                let tail=source.components(separatedBy:start)
+                check(tail.count == 2, "unique source anchor: \(start)")
+                return tail[1].components(separatedBy:end)[0]
+            }
+            let send=section("private func send(", "events.append")
+            check(send.contains("case .arrival, .dismiss, .showLatest, .moveRequested, .folderChanged, .watchingDisabled:\n            resume=nil"), "clear before reducing every forgetting action")
+            check(send.contains("if !enabled || machine.duration != max(0,duration) { resume=nil }"), "disable and duration edits clear before reduction")
+            check(section("func stop()", "send(.folderChanged)").contains("resume=nil"), "stop clears before watcher replacement")
+            check(section("func showLatest()", "validateItems()").contains("resume=nil"), "Show latest clears before validation")
+            check(section("private func arrived(", "guard Settings").contains("resume=nil"), "new arrival clears before admission")
+            check(section("private func perform(", "guard machine.enabled").contains("if action == \"dismiss\" || action == \"trash\" { resume=nil }"), "explicit Dismiss and Trash clear before acting")
+            check(section("private func settingsChanged()", "if lastCorner").contains("machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil }"), "settings clear before other effects")
+            let listing=section("w.onListing=", "watcher=w")
+            let guardEnd=listing.range(of:"reportedFolder == self.activeFolder else { return }")!.upperBound
+            let take=listing.range(of:"if let retained=self.resume")!
+            check(guardEnd < take.lowerBound && listing[..<take.lowerBound].contains("if ok {"), "resume only after base guards and successful listing")
+            let recovery=String(listing[take.lowerBound...]).components(separatedBy:"self.validateItems()")[0]
+            let checks=recovery.components(separatedBy:"let item=LiveItem")[0]
+            check(checks.contains("self.resume=nil") && checks.contains("Settings.screenshotTrayDurationSeconds == 0,") && checks.contains("retained.url.deletingLastPathComponent().standardizedFileURL == self.activeFolder?.standardizedFileURL,") && checks.contains("self.valid(retained)"), "take and check duration, folder and identity before arrival")
+            check(recovery.contains("id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording") && recovery.contains("self.items[item.id]=item") && recovery.contains("self.send(.arrival(.init(id:item.id,screen:self.screenUnderPointer().map { self.screenID($0) })))"), "fresh item uses retained payload and normal arrival screen")
+            check(!recovery.contains("watermark") && recovery.components(separatedBy:"self.valid(").count == 2, "no watermark admission and exactly one recovery identity check")
+            check(source.contains("case let .rememberForResume(id): resume=items[id]") && source.contains("case let .log(message): Log.write(message)"), "copy before removal and route reducer logs")
+        }
         sequence("WIGGLE1 click, drag, release, cancel held") { r in
             r.arrive(); r.send(.moveRequested(.thumbnail))
             check(r.effects.filter { $0 == .startWiggle }.count == 1, "entry starts once")

@@ -80,6 +80,7 @@ enum ScreenshotTrayStateMachine {
     struct Event { let action: Action; let now: TimeInterval }
     enum Effect: Equatable {
         case present(ItemID, ScreenID), hideTile, showTile, retire(ItemID)
+        case rememberForResume(ItemID), log(String)
         case startExpiry(UInt64, TimeInterval), cancelExpiry
         case beginMove(Origin), endMove, startWiggle, stopWiggle
         case commitCustom, postStatus(String), invalidateWork
@@ -132,15 +133,19 @@ enum ScreenshotTrayStateMachine {
         }
         func hide() { s.rendered = nil; s.renderedScreen = nil; effects.append(.hideTile) }
         func expire() {
+            if s.visible { effects.append(.log("screenshot tray: hidden (expired)")) }
             cancelExpiry(); s.visible = false; s.enlarged = false
             s.displayed?.hasImage = false
             s.hoverSerial += 1
             hide()
         }
-        func retire() {
+        func retire(_ word: String) {
             s.reloadSerial += 1; s.reloading = nil
             s.hoverSerial += 1
-            if let id = s.displayed?.id { effects.append(.retire(id)) }
+            if let id = s.displayed?.id {
+                effects.append(.log("screenshot tray: retired (\(word))"))
+                effects.append(.retire(id))
+            }
             s.displayed = nil; s.visible = false; s.enlarged = false
             cancelExpiry(); hide()
         }
@@ -176,7 +181,7 @@ enum ScreenshotTrayStateMachine {
             guard s.move == nil, s.holds.isEmpty else { s.deferredLatest = true; return }
             s.deferredLatest = false
             guard let item = s.displayed, item.valid else {
-                retire()
+                retire("invalid")
                 return
             }
             if item.hasImage {
@@ -196,7 +201,10 @@ enum ScreenshotTrayStateMachine {
             if let pending = s.pending {
                 s.pending = nil
                 if pending.valid && s.enabled {
-                    if let old = s.displayed?.id { effects.append(.retire(old)) }
+                    if let old = s.displayed?.id {
+                        effects.append(.log("screenshot tray: retired (replaced)"))
+                        effects.append(.retire(old))
+                    }
                     s.displayed = pending
                     let presentedDuration = s.duration
                     s.displayed?.presentedDuration = presentedDuration
@@ -206,7 +214,7 @@ enum ScreenshotTrayStateMachine {
                     startExpiry()
                 } else { effects.append(.retire(pending.id)) }
             }
-            if s.displayed?.valid == false, s.reloading == nil { retire() }
+            if s.displayed?.valid == false, s.reloading == nil { retire("invalid") }
             if case let .running(_, deadline) = s.lifetime, deadline <= now { expire() }
             if s.deferredShrink {
                 s.enlarged = false; s.deferredShrink = false
@@ -297,7 +305,7 @@ enum ScreenshotTrayStateMachine {
             if !move.restore || !s.enabled {
                 if let pending = s.pending { effects.append(.retire(pending.id)) }
                 s.pending = nil; s.deferredLatest = false
-                if !move.restore { retire() }
+                if !move.restore { retire("move-ended") }
             } else {
                 flush()
             }
@@ -333,14 +341,14 @@ enum ScreenshotTrayStateMachine {
         case let .reloadCompleted(id, token, valid, hasImage):
             guard token == s.reloading, token == s.reloadSerial, s.displayed?.id == id, s.enabled else { break }
             s.reloading = nil
-            if !valid { retire(); break }
+            if !valid { retire("invalid"); break }
             // The completion carries a fresh main-thread identity check, newer
             // than watcher failures observed while decoding was outstanding.
             s.displayed?.valid = true
             s.displayed?.hasImage = hasImage
             // Base Show latest retires on decode failure as well as identity
             // failure. A fresh identity check cannot supply missing pixels.
-            if !hasImage { s.deferredLatest = false; retire(); break }
+            if !hasImage { s.deferredLatest = false; retire("invalid"); break }
             // A newly established hold can defer completion just like the initial request.
             s.deferredLatest = true; flush()
         case let .settingsChanged(enabled, duration, hover):
@@ -354,7 +362,7 @@ enum ScreenshotTrayStateMachine {
                 s.deferredLatest = false
                 endMove(restore: false)
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
-                retire()
+                retire("disabled")
             }
             if durationChanged, s.move == nil, s.displayed != nil {
                 let presentedDuration = s.duration
@@ -375,7 +383,7 @@ enum ScreenshotTrayStateMachine {
             // Placement with no watcher is allowed while disabled. Real captures
             // and their gestures belong to the session being stopped.
             if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
-            if s.displayed != nil { endMove(restore: false); retire() }
+            if s.displayed != nil { endMove(restore: false); retire("disabled") }
         case .listingFailed:
             if s.move != nil {
                 // Enumeration failure is not proof of deletion. Retain identities,
@@ -386,15 +394,18 @@ enum ScreenshotTrayStateMachine {
                 if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
                 s.deferredLatest = false
                 s.reloadSerial += 1; s.reloading = nil
-                retire()
+                if let item = s.displayed, item.presentedDuration == 0 {
+                    effects.append(.rememberForResume(item.id))
+                }
+                retire("listing-failed")
             }
         case .folderChanged:
             s.deferredLatest = false
             s.reloadSerial += 1; s.reloading = nil
             if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
-            endMove(restore: false); retire()
+            endMove(restore: false); retire("folder-changed")
         case .dismiss:
-            if s.move == nil { retire() }
+            if s.move == nil { retire("dismissed") }
         case let .validity(id, valid):
             if s.displayed?.id == id { s.displayed?.valid = valid }
             if s.pending?.id == id { s.pending?.valid = valid }
