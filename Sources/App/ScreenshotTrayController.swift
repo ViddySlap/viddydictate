@@ -552,6 +552,7 @@ final class ScreenshotTrayController {
             modifiedBeforeStage:facts.copy.before.modified,modifiedAfterStage:facts.copy.after?.modified,modifiedAtDrop:now.modified,
             dragStarted:started,cleanupEnabled:Settings.screenshotTrayCleanup,trayEnabled:Settings.screenshotTrayEnabled)
         guard ScreenshotCleanupModel.shouldArm(evidence), let pending=cleanupLedger.arm(id,at:.now()) else { return }
+        let origin = recoveredOrigin[id] ?? id
         DispatchQueue.main.asyncAfter(deadline:pending.deadline) { [weak self] in
             guard let self,self.cleanupLedger.takeDue(id,token:pending.token,now:.now(),cleanupEnabled:Settings.screenshotTrayCleanup,trayEnabled:Settings.screenshotTrayEnabled),
                   self.valid(facts.target),
@@ -559,7 +560,7 @@ final class ScreenshotTrayController {
                   final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
                   final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
                   self.cleanupLedger.markRequested(id) else { return }
-            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; self.resumeListingSeen=false; if let current=self.current, current.id == id || (self.recoveredOrigin[current.id] == id && current.url == facts.target.url && current.identity == facts.target.identity) { self.retireCurrent() } }
+            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; self.resumeListingSeen=false; if let current=self.current, current.id == id || (self.recoveredOrigin[current.id] == origin && current.url == facts.target.url && current.identity == facts.target.identity) { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
     }

@@ -152,6 +152,8 @@ enum TrayStateMachineChecks {
             let captured=section("        if action == \"dismiss\" || action == \"trash\"", "        guard valid(item)")
             let validation=section("    private func validateItems() {", "    private func retireCurrent()")
             check(source.contains("recoveredOrigin.removeValue(forKey:id)") && source.contains("resumeOrigin=recoveredOrigin[id] ?? id"), "R33 retirement prunes map after remembering ancestry")
+            let arming=section("        guard ScreenshotCleanupModel.shouldArm(evidence),", "        DispatchQueue.main.asyncAfter(deadline:pending.deadline)")
+            check(arming.contains("let origin = recoveredOrigin[id] ?? id"), "R34 capture origin after cleanup arms and before delayed closure")
             let cleanup=section("            do { try FileManager.default.trashItem(at:facts.target.url", "\n        }\n    }\n    private func scheduleRemoval")
             let fixture = """
             import Foundation
@@ -215,10 +217,16 @@ enum TrayStateMachineChecks {
                 func validateItems() {
             """ + validation + """
                 func cleanupTrash(id:UUID, url:URL, identity:Int = 1) {
+                    armCleanup(id:id,url:url,identity:identity)()
+                }
+                func armCleanup(id:UUID, url:URL, identity:Int = 1) -> () -> Void {
+                    let origin = recoveredOrigin[id] ?? id
+                    return {
                     let facts = (target: (url:url, id:id, identity:identity), copy:0)
                     do { try FileManager.default.trashItem(at:facts.target.url
             """ + cleanup + """
 
+                    }
                 }
                 func arrive(image: Int? = 1) {
                     let item = LiveItem(id:UUID(),url:activeFolder!.appendingPathComponent("a.png"),identity:1,image:image,isRecording:false)
@@ -281,6 +289,27 @@ enum TrayStateMachineChecks {
             precondition(chain.current!.id != first && chain.recoveredOrigin[chain.current!.id] == root.id, "R33 chained recovery retains original target")
             chain.cleanupTrash(id:root.id,url:root.url)
             precondition(chain.current == nil && chain.resume == nil && !chain.resumeListingSeen && chain.recoveredOrigin.isEmpty, "R33 cleanup retires last chained recovery and prunes map")
+            for ordinaryArrival in [false, true] {
+                let recovered = Harness()
+                recovered.arrive(); let a = recovered.current!.id
+                recovered.listing(recovered.activeFolder!,false); recovered.recover()
+                let b = recovered.current!
+                precondition(recovered.recoveredOrigin[b.id] == a)
+                let fire = recovered.armCleanup(id:b.id,url:b.url,identity:b.identity)
+                recovered.listing(recovered.activeFolder!,false); recovered.recover()
+                let c = recovered.current!
+                precondition(c.id != b.id && recovered.recoveredOrigin[c.id] == a)
+                if ordinaryArrival { recovered.arrive() }
+                let replacement = recovered.current!.id
+                let trashes = FileManager.default.trashes
+                fire()
+                precondition(FileManager.default.trashes == trashes + 1, "R34 delayed cleanup successfully trashes target")
+                if ordinaryArrival {
+                    precondition(recovered.current?.id == replacement && recovered.machine.visible, "R34 ordinary same-file arrival survives cleanup armed on B")
+                } else {
+                    precondition(recovered.current == nil && recovered.resume == nil && recovered.recoveredOrigin.isEmpty, "R34 cleanup armed on B retires C using captured origin A")
+                }
+            }
             for action in ["dismiss", "trash"] {
                 h.arrive(); let captured = h.current!
                 h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false); h.recover()
