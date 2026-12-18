@@ -87,6 +87,14 @@ final class ScreenshotTrayController {
             else if action == "custom", Settings.screenshotTrayCustomLocations.lastDisplay == nil { self.placeTrayNow(fromThumbnail:true) }
             else { self.endMove(); Settings.screenshotTrayCorner=action }
         }
+        panel.movePreview = { [weak self] proposal,pointer in
+            guard let self else { return proposal }
+            self.updatePanelLevel()
+            guard let preview=ScreenshotTrayModel.movePreview(proposal:self.modelRect(proposal),
+                pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),size:self.moveRestSize,displays:self.displays()) else { return proposal }
+            self.moveDestination=preview.displayIndex
+            return self.rect(preview.frame)
+        }
         panel.onMoveDrop = { [weak self] in self?.dropMove() }
         panel.onMoveActivity = { [weak self] dragging in self?.send(dragging ? .moveDragged : .pointerActivity) }
         screenObserver=NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main) { [weak self] _ in self?.displaysChanged() }
@@ -136,6 +144,7 @@ final class ScreenshotTrayController {
             guard let item=items[id], let image=item.image,
                   let screen=availableScreens().first(where:{ self.screenID($0)==screenID }),
                   let frame=frame(item,on:screen,enlarged:machine.enlarged) else { return }
+            updatePanelLevel()
             presentedRestFrame=self.frame(item,on:screen,enlarged:false)
             if panel.displayedItemID == id {
                 // Relayout/hover preserves the canvas's close-button and click state.
@@ -160,6 +169,7 @@ final class ScreenshotTrayController {
             moveTimer?.invalidate(); moveTimer=nil
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
+            updatePanelLevel(moving:false)
             panel.setMoving(false); panel.orderOut(nil)
             validateItems()
             send(.moveEnded)
@@ -319,7 +329,7 @@ final class ScreenshotTrayController {
             let rest=rect(placement.frame)
             if !enlarged { return rest }
             let size=ScreenshotTrayModel.hoverSize(width:image.size.width,height:image.size.height,visibleWidth:f.width,visibleHeight:f.height)
-            return NSRect(x:min(max(rest.midX-size.width/2,f.minX),f.maxX-size.width),y:min(max(rest.midY-size.height/2,f.minY),f.maxY-size.height),width:size.width,height:size.height)
+            return rect(ScreenshotTrayModel.customHover(rest:placement.frame,size:size,intrinsicSize:restSize,display:displays()[placement.displayIndex]))
         }
         let size=enlarged ? ScreenshotTrayModel.hoverSize(width:image.size.width,height:image.size.height,visibleWidth:f.width,visibleHeight:f.height) : restSize
         return rect(ScreenshotTrayModel.placement(size:size,visible:modelRect(f),corner:ScreenshotTrayModel.corner(Settings.screenshotTrayCorner)))
@@ -368,6 +378,14 @@ final class ScreenshotTrayController {
         validateItems()
         send(.moveRequested(fromThumbnail ? .thumbnail : .settings(screen.map { screenID($0) })))
     }
+    private var moveDestination: Int?
+    private func updatePanelLevel(moving: Bool? = nil) {
+        let active=moving ?? (machine.move != nil)
+        let position=ScreenshotTrayModel.position(Settings.screenshotTrayCorner)
+        panel.customRest=active || position == .custom
+        panel.level=ScreenshotTrayModel.presentationLevel(moving:active,position:position) == .dockPlusOne
+            ? NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.dockWindow)) + 1) : .floating
+    }
     private func beginMove(_ origin:Machine.Origin) {
         moveRestSize=current.flatMap { machine.visible && machine.displayed?.valid == true ? $0.image : nil }
             .map { ScreenshotTrayModel.restSize(width:$0.size.width,height:$0.size.height) } ?? .init(width:72,height:72)
@@ -378,11 +396,13 @@ final class ScreenshotTrayController {
             else {
                 let requested: NSScreen?
                 if case let .settings(id)=origin { requested=availableScreens().first(where:{ screenID($0)==id }) } else { requested=nil }
-                if let screen=requested ?? mainScreen() { start=rect(ScreenshotTrayModel.customFrame(size:moveRestSize,visible:modelRect(screen.visibleFrame),point:.init(u:1,v:0))) }
+                if let screen=requested ?? mainScreen() { start=rect(ScreenshotTrayModel.customFrame(size:moveRestSize,visible:modelRect(screen.visibleFrame),frame:modelRect(screen.frame),point:.init(u:1,v:0))) }
             }
         }
         guard let start else { send(.moveCancelled(restore:true)); return }
         if !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
+        moveDestination=nil
+        updatePanelLevel(moving:true)
         panel.setFrame(start,display:true); panel.setMoving(true); panel.orderFrontRegardless()
         outsideLocal=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]) { [weak self] event in
             if let self, event.window !== self.panel { self.endMove() }; return event
@@ -393,10 +413,10 @@ final class ScreenshotTrayController {
     private func dropMove() {
         guard machine.move != nil, machine.move?.phase != .ending else { return }
         let rest=modelRect(panel.tileFrame), pointer=NSEvent.mouseLocation, screens=availableScreens()
-        let index=ScreenshotTrayModel.dropDisplay(rest:rest,pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),displays:displays())
+        let index=moveDestination ?? ScreenshotTrayModel.dropDisplay(rest:rest,pointer:.init(x:pointer.x,y:pointer.y,width:0,height:0),displays:displays())
         dropCandidate=nil
         if let index, screens.indices.contains(index), let id=identity(screens[index]),
-           let point=ScreenshotTrayModel.inverseDrop(rest:rest,visible:modelRect(screens[index].visibleFrame),display:id,intrinsicSize:moveRestSize),
+           let point=ScreenshotTrayModel.inverseDrop(rest:rest,visible:modelRect(screens[index].visibleFrame),frame:modelRect(screens[index].frame),display:id,intrinsicSize:moveRestSize),
            point.u.isFinite, point.v.isFinite {
             dropCandidate=(id,point)
         }

@@ -173,7 +173,7 @@ enum ScreenshotTrayModel {
     static func placement(size: Size, visible: Rect, corner: Corner, inset: Double = 16) -> Rect {
         let point = CustomPoint(u: corner == .lowerLeft || corner == .upperLeft ? 0 : 1,
                                 v: corner == .lowerLeft || corner == .lowerRight ? 0 : 1)
-        let area = customArea(size: size, visible: visible, inset: inset)
+        let area = cornerArea(size: size, visible: visible, inset: inset)
         let fit = fitted(size, in: area)
         return Rect(x: area.x + point.u * max(0, area.width - fit.width), y: area.y + point.v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
     }
@@ -266,22 +266,54 @@ extension ScreenshotTrayModel {
         return Size(width: size.width * scale, height: size.height * scale)
     }
     // Reduce margin before reducing the thumbnail.
-    static func customArea(size: Size, visible: Rect, inset: Double = 16) -> Rect {
+    static func cornerArea(size: Size, visible: Rect, inset: Double = 16) -> Rect {
         let margin = min(max(0,inset), max(0, (visible.width - size.width) / 2), max(0, (visible.height - size.height) / 2))
         return safeArea(visible, inset: margin)
     }
-    static func customFrame(size: Size, visible: Rect, point: CustomPoint) -> Rect {
-        let area = customArea(size: size, visible: visible), fit = fitted(size, in: area)
+    enum PresentationLevel { case floating, dockPlusOne }
+    static func presentationLevel(moving: Bool, position: Position) -> PresentationLevel {
+        moving || position == .custom ? .dockPlusOne : .floating
+    }
+    // Reduce all margins together before scaling the tile, including on tiny displays.
+    static func customArea(size: Size, visible: Rect, frame: Rect? = nil) -> Rect {
+        let full = frame ?? visible
+        let height = max(0, min(full.y + full.height, visible.y + visible.height) - full.y)
+        let factor = min(1, max(0, (full.width - size.width) / 16), max(0, (height - size.height) / 24))
+        return Rect(x: full.x + 8 * factor, y: full.y + 8 * factor,
+                    width: max(0, full.width - 16 * factor), height: max(0, height - 24 * factor))
+    }
+    static func customHover(rest: Rect, size: Size, intrinsicSize: Size, display: Display) -> Rect {
+        let area = customArea(size: intrinsicSize, visible: display.visible, frame: display.frame)
+        let fit = fitted(size, in: area)
+        return Rect(x: min(max(rest.x + rest.width / 2 - fit.width / 2, area.x), area.x + area.width - fit.width),
+                    y: min(max(rest.y + rest.height / 2 - fit.height / 2, area.y), area.y + area.height - fit.height),
+                    width: fit.width, height: fit.height)
+    }
+    static func movePreview(proposal: Rect, pointer: Rect, size: Size, displays: [Display]) -> CustomPlacement? {
+        guard let index = dropDisplay(rest: proposal, pointer: pointer, displays: displays) else { return nil }
+        let display = displays[index]
+        // Identity is required only at commit; preview must also work on unresolved displays.
+        let area = customArea(size: size, visible: display.visible, frame: display.frame)
+        let point = normalizedDrop(rest: proposal, size: size, area: area)
+        return CustomPlacement(displayIndex: index,
+            frame: customFrame(size: size, visible: display.visible, frame: display.frame, point: point), isFallback: false)
+    }
+    static func customFrame(size: Size, visible: Rect, frame: Rect? = nil, point: CustomPoint) -> Rect {
+        let area = customArea(size: size, visible: visible, frame: frame), fit = fitted(size, in: area)
         let u = point.u.isFinite ? min(1, max(0, point.u)) : 0
         let v = point.v.isFinite ? min(1, max(0, point.v)) : 0
         return Rect(x: area.x + u * max(0, area.width - fit.width), y: area.y + v * max(0, area.height - fit.height), width: fit.width, height: fit.height)
     }
-    static func inverseDrop(rest: Rect, visible: Rect, display: UUID?, intrinsicSize: Size? = nil) -> CustomPoint? {
+    static func inverseDrop(rest: Rect, visible: Rect, frame: Rect? = nil, display: UUID?, intrinsicSize: Size? = nil) -> CustomPoint? {
         guard display != nil, [rest.x, rest.y, rest.width, rest.height, visible.x, visible.y, visible.width, visible.height].allSatisfy({ $0.isFinite }),
               rest.width >= 0, rest.height >= 0, visible.width >= 0, visible.height >= 0 else { return nil }
         let size = intrinsicSize ?? Size(width: rest.width, height: rest.height)
         guard [size.width, size.height].allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
-        let area = customArea(size: size, visible: visible)
+        let full = frame ?? visible
+        guard [full.x, full.y, full.width, full.height].allSatisfy({ $0.isFinite }), full.width >= 0, full.height >= 0 else { return nil }
+        return normalizedDrop(rest: rest, size: size, area: customArea(size: size, visible: visible, frame: frame))
+    }
+    private static func normalizedDrop(rest: Rect, size: Size, area: Rect) -> CustomPoint {
         let fit = fitted(size, in: area)
         let dx = max(0, area.width - fit.width), dy = max(0, area.height - fit.height)
         return CustomPoint(u: dx > 0 ? min(1, max(0, (rest.x - area.x) / dx)) : 0,
@@ -310,6 +342,6 @@ extension ScreenshotTrayModel {
         guard let id = locations.lastDisplay, let point = locations.displays[id], !displays.isEmpty else { return nil }
         let saved = displays.firstIndex { $0.identity == id }
         let index = saved ?? displays.firstIndex { $0.isMain } ?? 0
-        return CustomPlacement(displayIndex: index, frame: customFrame(size: size, visible: displays[index].visible, point: point), isFallback: saved == nil)
+        return CustomPlacement(displayIndex: index, frame: customFrame(size: size, visible: displays[index].visible, frame: displays[index].frame, point: point), isFallback: saved == nil)
     }
 }

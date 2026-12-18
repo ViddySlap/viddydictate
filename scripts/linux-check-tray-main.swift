@@ -3,6 +3,55 @@ import Dispatch
 func check(_ condition: @autoclosure () -> Bool, _ name: String) { if !condition() { fputs("FAIL \(name)\n", stderr); exit(1) } }
 @main struct Main { static func main() {
 TrayStateMachineChecks.run()
+// Slice 11: Custom includes reserved bands; corners retain their historical numbers.
+let dockFull=ScreenshotTrayModel.Rect(x:-1000,y:-200,width:1000,height:800)
+let dockSize=ScreenshotTrayModel.Size(width:72,height:36)
+let bandDisplays: [ScreenshotTrayModel.Display] = [
+    .init(identity:UUID(),visible:.init(x:-1000,y:-100,width:1000,height:680),frame:dockFull,isMain:true),
+    .init(identity:UUID(),visible:.init(x:-900,y:-200,width:900,height:780),frame:dockFull,isMain:false),
+    .init(identity:UUID(),visible:dockFull,frame:dockFull,isMain:false)
+]
+for (index,display) in bandDisplays.enumerated() {
+    let area=ScreenshotTrayModel.customArea(size:dockSize,visible:display.visible,frame:display.frame)
+    check(area.x == -992 && area.y == -192 && area.width == 984 && area.height == (index == 2 ? 776 : 756), "D area bottom/side/no band")
+    let dropped=ScreenshotTrayModel.Rect(x:-980,y:-190,width:72,height:36)
+    let point=ScreenshotTrayModel.inverseDrop(rest:dropped,visible:display.visible,frame:display.frame,display:display.identity)!
+    let restored=ScreenshotTrayModel.customFrame(size:dockSize,visible:display.visible,frame:display.frame,point:point)
+    check(abs(restored.x-dropped.x)<1e-9 && abs(restored.y-dropped.y)<1e-9,"D band u/v roundtrip")
+    let hover=ScreenshotTrayModel.customHover(rest:restored,size:.init(width:300,height:150),intrinsicSize:dockSize,display:display)
+    check(hover.x == area.x && hover.y == area.y && hover.width == 300,"D hover center then clamp in band")
+    let centered=ScreenshotTrayModel.Rect(x:-600,y:100,width:72,height:36)
+    let centerHover=ScreenshotTrayModel.customHover(rest:centered,size:.init(width:200,height:100),intrinsicSize:dockSize,display:display)
+    check(centerHover.x + centerHover.width/2 == centered.x + 36 && centerHover.y + centerHover.height/2 == centered.y + 18,"D hover keeps center away from edges")
+}
+for (corner,x,y) in [(ScreenshotTrayModel.Corner.lowerLeft,-984.0,-84.0),(.lowerRight,-88.0,-84.0),(.upperLeft,-984.0,528.0),(.upperRight,-88.0,528.0)] {
+    let result=ScreenshotTrayModel.placement(size:dockSize,visible:bandDisplays[0].visible,corner:corner)
+    check(result.x == x && result.y == y && result.width == 72 && result.height == 36,"D corners unchanged")
+}
+for moving in [false,true] {
+    for position in ScreenshotTrayModel.Position.allCases {
+        check(ScreenshotTrayModel.presentationLevel(moving:moving,position:position) == (moving || position == .custom ? .dockPlusOne : .floating),"D level Move/Custom/corners independent of bands")
+    }
+}
+check(ScreenshotTrayModel.presentationLevel(moving:false,position:.lowerRight) == .floating,"D cancel back to corner")
+let tinyFull=ScreenshotTrayModel.Rect(x:0,y:0,width:80,height:60)
+let tinyArea=ScreenshotTrayModel.customArea(size:dockSize,visible:tinyFull,frame:tinyFull)
+check(tinyArea.x == 4 && tinyArea.y == 4 && tinyArea.width == 72 && tinyArea.height == 48,"D tiny margins reduced before fitting")
+let miniature=ScreenshotTrayModel.Rect(x:0,y:0,width:10,height:5)
+let miniatureTile=ScreenshotTrayModel.customFrame(size:dockSize,visible:miniature,frame:miniature,point:.init(u:1,v:1))
+check(miniatureTile.width == 10 && miniatureTile.height == 5 && miniatureTile.x == 0 && miniatureTile.y == 0,"D tiny full frame scales after margins reach zero")
+let across: [ScreenshotTrayModel.Display] = [
+    .init(identity:UUID(),visible:.init(x:0,y:80,width:500,height:400),frame:.init(x:0,y:0,width:500,height:500),isMain:true),
+    .init(identity:UUID(),visible:.init(x:500,y:0,width:36,height:80),frame:.init(x:500,y:0,width:36,height:100),isMain:false)
+]
+let proposed=ScreenshotTrayModel.Rect(x:490,y:8,width:72,height:36)
+let preview=ScreenshotTrayModel.movePreview(proposal:proposed,pointer:.init(x:10,y:10,width:0,height:0),size:dockSize,displays:across)!
+check(preview.displayIndex == 1 && preview.frame.width == 36 && preview.frame.height == 18,"D raw proposal chooses small destination before fitting")
+let destination=across[preview.displayIndex]
+let previewPoint=ScreenshotTrayModel.inverseDrop(rest:preview.frame,visible:destination.visible,frame:destination.frame,display:destination.identity,intrinsicSize:dockSize)!
+let afterDrop=ScreenshotTrayModel.customFrame(size:dockSize,visible:destination.visible,frame:destination.frame,point:previewPoint)
+check(abs(afterDrop.x-preview.frame.x)<1e-9 && abs(afterDrop.y-preview.frame.y)<1e-9 && afterDrop.width == preview.frame.width,"D released preview matches restored tile")
+check(ScreenshotTrayModel.Position.allCases.map(\.rawValue) == ["lowerRight","lowerLeft","upperRight","upperLeft","custom"],"D five positions; dock never offered")
 // Repair B: ownership includes reserved bands; normalization still uses safe areas.
 let ownershipDisplays: [ScreenshotTrayModel.Display] = [
     .init(identity:UUID(),visible:.init(x:0,y:100,width:1000,height:700),frame:.init(x:0,y:0,width:1000,height:800),isMain:true),

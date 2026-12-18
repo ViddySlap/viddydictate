@@ -25,7 +25,6 @@ enum ScreenshotTrayStateMachine {
         let id: UInt64
         let origin: Origin
         var exited = false
-        var wiggleStopped = false
         var phase: MovePhase = .entering
         var restore = true
     }
@@ -229,7 +228,6 @@ enum ScreenshotTrayStateMachine {
             // Every hold cancels armed hover; release never resumes it.
             s.hoverSerial += 1
             if s.move != nil {
-                if s.move?.wiggleStopped == false { effects.append(.stopWiggle); s.move?.wiggleStopped = true }
                 armIdle()
             }
         case let .holdEnded(kind):

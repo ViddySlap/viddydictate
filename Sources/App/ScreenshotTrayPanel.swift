@@ -8,6 +8,7 @@ final class ScreenshotTrayPanel: NSPanel {
     var onDragEnded: ((UUID, NSPoint, NSDragOperation, Date) -> Void)? { didSet { canvas.onDragEnded = onDragEnded } }
     var onGestureInvalidated: (() -> Void)? { didSet { canvas.onGestureInvalidated = onGestureInvalidated } }
     var onPlacement: ((String) -> Void)? { didSet { canvas.onPlacement=onPlacement } }
+    var movePreview: ((NSRect, NSPoint) -> NSRect)? { didSet { canvas.movePreview=movePreview } }
     var onMoveDrop: (() -> Void)? { didSet { canvas.onMoveDrop=onMoveDrop } }
     var onMoveActivity: ((Bool) -> Void)? { didSet { canvas.onMoveActivity=onMoveActivity } }
     var onHoldChanged: ((ScreenshotTrayStateMachine.Hold, Bool) -> Void)? { didSet { canvas.onHoldChanged=onHoldChanged } }
@@ -20,9 +21,14 @@ final class ScreenshotTrayPanel: NSPanel {
     private let backing = TrayMoveBackingView(frame:.zero)
     // All placement and persistence use this unpadded tile rectangle.
     var tileFrame: NSRect { moving ? frame.insetBy(dx:moveMargin,dy:moveMargin) : frame }
+    var customRest = false
+    override var level: NSWindow.Level { didSet { hint?.level=level } }
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        moving || customRest ? frameRect : super.constrainFrameRect(frameRect, to: screen)
+    }
     private func layoutCanvas() {
-        canvas.stopWiggle()
-        canvas.frame = NSRect(origin:.zero,size:frame.size).insetBy(dx:moving ? moveMargin : 0,dy:moving ? moveMargin : 0)
+        let next = NSRect(origin:.zero,size:frame.size).insetBy(dx:moving ? moveMargin : 0,dy:moving ? moveMargin : 0)
+        if canvas.frame != next { canvas.frame = next; canvas.updateWiggleGeometry() }
     }
     func setMoving(_ moving: Bool) {
         let tile = tileFrame
@@ -56,7 +62,6 @@ final class ScreenshotTrayPanel: NSPanel {
     }
     func stopWiggle() { wiggleEpoch += 1; canvas.stopWiggle() }
     override func setFrame(_ frameRect:NSRect,display flag:Bool) {
-        canvas.stopWiggle()
         super.setFrame(frameRect,display:flag); layoutCanvas(); positionHint()
     }
     override func setFrameOrigin(_ point:NSPoint) {
@@ -160,6 +165,14 @@ private final class TrayInteractiveView: NSView {
         turn.repeatCount = .infinity
         layer.add(turn,forKey:"moveTurn")
     }
+    func updateWiggleGeometry() {
+        guard let saved=wiggleGeometry else { return }
+        let center=CGPoint(x:frame.midX,y:frame.midY)
+        wiggleGeometry=(saved.layer,saved.anchor,CGPoint(x:frame.minX + frame.width * saved.anchor.x,y:frame.minY + frame.height * saved.anchor.y))
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        saved.layer.position=center
+        CATransaction.commit()
+    }
     func stopWiggle() {
         guard let saved=wiggleGeometry else { return }
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -181,6 +194,8 @@ private final class TrayInteractiveView: NSView {
     private var downTarget: ScreenshotTrayModel.GestureTarget?
     private var downPoint=NSPoint.zero
     private var dragEvent:NSEvent?
+    var movePreview: ((NSRect, NSPoint) -> NSRect)?
+    private var moveTileSize=NSSize.zero
     private var dragStarted=false
     private var clicks=ScreenshotTrayModel.Clicks()
     private var pendingClicks: [Int: ScreenshotTrayModel.GestureTarget] = [:]
@@ -235,7 +250,7 @@ private final class TrayInteractiveView: NSView {
     override func mouseExited(with event:NSEvent) { closeButton.isHidden=true; onHover?(false) }
     override func mouseDown(with event:NSEvent) {
         pressed=true; onHoldChanged?(.press,true)
-        if moving { window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=window?.frame.origin ?? .zero; onMoveActivity?(false); return }
+        if moving { window?.invalidateCursorRects(for:self); NSCursor.closedHand.set(); dragStarted=false; movePointer=NSEvent.mouseLocation; moveOrigin=(window as? ScreenshotTrayPanel)?.tileFrame.origin ?? .zero; moveTileSize=(window as? ScreenshotTrayPanel)?.tileFrame.size ?? .zero; onMoveActivity?(false); return }
         invalidateGesture()
         guard let target else { return }
         gestureID=UUID()
@@ -251,7 +266,11 @@ private final class TrayInteractiveView: NSView {
             guard ScreenshotTrayStateMachine.acceptsMoveDrag(pressed:pressed) else { return }
             let p=NSEvent.mouseLocation, dx=p.x-movePointer.x, dy=p.y-movePointer.y
             if hypot(dx,dy)>4 { dragStarted=true }
-            if dragStarted { window?.setFrameOrigin(NSPoint(x:moveOrigin.x+dx,y:moveOrigin.y+dy)) }
+            if dragStarted {
+                let proposal=NSRect(origin:NSPoint(x:moveOrigin.x+dx,y:moveOrigin.y+dy),size:moveTileSize)
+                let tile=movePreview?(proposal,p) ?? proposal
+                window?.setFrame(tile.insetBy(dx:-4,dy:-4),display:true)
+            }
             onMoveActivity?(dragStarted); return
         }
         guard !dragStarted,hypot(event.locationInWindow.x-downPoint.x,event.locationInWindow.y-downPoint.y)>4 else{return}
