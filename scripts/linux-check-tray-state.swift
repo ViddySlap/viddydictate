@@ -151,9 +151,8 @@ enum TrayStateMachineChecks {
             let forgetting=send.components(separatedBy:"        switch action {")[1]
             let captured=section("        if action == \"dismiss\" || action == \"trash\"", "        guard valid(item)")
             let validation=section("    private func validateItems() {", "    private func retireCurrent()")
-            check(source.contains("recoveredOrigin.removeValue(forKey:id)") && source.contains("resumeOrigin=recoveredOrigin[id] ?? id"), "R33 retirement prunes map after remembering ancestry")
-            let arming=section("        guard ScreenshotCleanupModel.shouldArm(evidence),", "        DispatchQueue.main.asyncAfter(deadline:pending.deadline)")
-            check(arming.contains("let origin = recoveredOrigin[id] ?? id"), "R34 capture origin after cleanup arms and before delayed closure")
+            check(source.contains("private var recoveredIDs = Set<UUID>()") && source.contains("recoveredIDs.remove(id)") && recovery.contains("recoveredIDs.insert(item.id)"), "R35 recovery membership inserted and pruned on retirement")
+            check(!source.contains("recoveredOrigin") && !source.contains("resumeOrigin") && !source.contains("let origin ="), "R35 no origin chain or drag-time capture")
             let cleanup=section("            do { try FileManager.default.trashItem(at:facts.target.url", "\n        }\n    }\n    private func scheduleRemoval")
             let fixture = """
             import Foundation
@@ -175,7 +174,7 @@ enum TrayStateMachineChecks {
             }
             final class Harness {
                 var machine = Machine.State(), items: [UUID:LiveItem] = [:], resume: LiveItem?
-                var recoveredOrigin: [UUID:UUID] = [:], resumeOrigin: UUID?
+                var recoveredIDs = Set<UUID>()
                 var resumeListingSeen = false
                 var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
                 var generation = UUID(), activeFolder: URL? = URL(fileURLWithPath:"/fixture",isDirectory:true)
@@ -197,8 +196,8 @@ enum TrayStateMachineChecks {
                     machine = next
                     for effect in effects {
                         switch effect {
-                        case let .rememberForResume(id): resume = items[id]; resumeListingSeen=false; resumeOrigin=recoveredOrigin[id] ?? id
-                        case let .retire(id): items[id] = nil; recoveredOrigin.removeValue(forKey:id)
+                        case let .rememberForResume(id): resume = items[id]; resumeListingSeen=false
+                        case let .retire(id): items[id] = nil; recoveredIDs.remove(id)
                         default: break
                         }
                     }
@@ -220,7 +219,6 @@ enum TrayStateMachineChecks {
                     armCleanup(id:id,url:url,identity:identity)()
                 }
                 func armCleanup(id:UUID, url:URL, identity:Int = 1) -> () -> Void {
-                    let origin = recoveredOrigin[id] ?? id
                     return {
                     let facts = (target: (url:url, id:id, identity:identity), copy:0)
                     do { try FileManager.default.trashItem(at:facts.target.url
@@ -271,43 +269,46 @@ enum TrayStateMachineChecks {
             precondition(h.current == nil && h.resume == nil, "R6 delayed cleanup retires fresh ID of same file")
             h.recover(); h.tick()
             precondition(h.current == nil && h.reads == 5, "R6 Put Back cannot retain recovered cleanup target")
-            // Independent cleanup targets model an armed job while arrivals/recoveries run.
-            let ordinary = Harness()
-            ordinary.arrive(); let target = ordinary.current!
-            ordinary.listing(ordinary.activeFolder!,false)
-            ordinary.arrive(); let replacement = ordinary.current!
-            ordinary.cleanupTrash(id:target.id,url:target.url)
-            precondition(ordinary.current?.id == replacement.id && ordinary.machine.visible, "R33 ordinary same-file new ID survives cleanup")
-            let chain = Harness()
-            chain.arrive(); let root = chain.current!
-            chain.listing(chain.activeFolder!,false); chain.recover()
-            let first = chain.current!.id
-            precondition(chain.recoveredOrigin[first] == root.id)
-            chain.listing(chain.activeFolder!,false)
-            precondition(chain.recoveredOrigin[first] == nil, "R33 retirement prunes origin entry")
-            chain.recover()
-            precondition(chain.current!.id != first && chain.recoveredOrigin[chain.current!.id] == root.id, "R33 chained recovery retains original target")
-            chain.cleanupTrash(id:root.id,url:root.url)
-            precondition(chain.current == nil && chain.resume == nil && !chain.resumeListingSeen && chain.recoveredOrigin.isEmpty, "R33 cleanup retires last chained recovery and prunes map")
-            for ordinaryArrival in [false, true] {
-                let recovered = Harness()
-                recovered.arrive(); let a = recovered.current!.id
-                recovered.listing(recovered.activeFolder!,false); recovered.recover()
-                let b = recovered.current!
-                precondition(recovered.recoveredOrigin[b.id] == a)
-                let fire = recovered.armCleanup(id:b.id,url:b.url,identity:b.identity)
-                recovered.listing(recovered.activeFolder!,false); recovered.recover()
-                let c = recovered.current!
-                precondition(c.id != b.id && recovered.recoveredOrigin[c.id] == a)
-                if ordinaryArrival { recovered.arrive() }
-                let replacement = recovered.current!.id
-                let trashes = FileManager.default.trashes
-                fire()
-                precondition(FileManager.default.trashes == trashes + 1, "R34 delayed cleanup successfully trashes target")
-                if ordinaryArrival {
-                    precondition(recovered.current?.id == replacement && recovered.machine.visible, "R34 ordinary same-file arrival survives cleanup armed on B")
-                } else {
-                    precondition(recovered.current == nil && recovered.resume == nil && recovered.recoveredOrigin.isEmpty, "R34 cleanup armed on B retires C using captured origin A")
+            // Each staged setup also checks an ordinary same-file replacement.
+            for setup in 0..<4 {
+                for ordinaryArrival in [false, true] {
+                    let staged = Harness()
+                    staged.arrive(); let a = staged.current!
+                    var target = a
+                    if setup == 1 || setup == 2 {
+                        staged.listing(staged.activeFolder!,false); staged.recover()
+                        target = staged.current! // B, recovered from A
+                        precondition(staged.recoveredIDs.contains(target.id))
+                    }
+                    // Stage external copy drag facts independently of live tile lifetime.
+                    let dragTarget = target
+                    var fire: (() -> Void)?
+                    if setup != 2 {
+                        fire = staged.armCleanup(id:dragTarget.id,url:dragTarget.url,identity:dragTarget.identity)
+                    }
+                    staged.listing(staged.activeFolder!,false)
+                    precondition(!staged.recoveredIDs.contains(target.id), "R35 retirement prunes membership")
+                    if setup == 2 {
+                        // B retired mid-drag; successful drop arms only after retirement.
+                        precondition(staged.current == nil && staged.resume?.id == target.id)
+                        fire = staged.armCleanup(id:dragTarget.id,url:dragTarget.url,identity:dragTarget.identity)
+                    }
+                    staged.recover()
+                    if setup == 3 {
+                        staged.listing(staged.activeFolder!,false); staged.recover()
+                    }
+                    let last = staged.current!
+                    precondition(last.id != target.id && staged.recoveredIDs.contains(last.id), "R35 fresh recovery membership")
+                    if ordinaryArrival { staged.arrive() }
+                    let replacement = staged.current!.id
+                    let trashes = FileManager.default.trashes
+                    fire!()
+                    precondition(FileManager.default.trashes == trashes + 1, "R35 cleanup trashes in every staged setup")
+                    if ordinaryArrival {
+                        precondition(staged.current?.id == replacement && staged.machine.visible && !staged.recoveredIDs.contains(replacement), "R35 ordinary same-file arrival survives every setup")
+                    } else {
+                        precondition(staged.current == nil && staged.resume == nil && !staged.resumeListingSeen && staged.recoveredIDs.isEmpty, "R35 cleanup retires last recovery in every setup")
+                    }
                 }
             }
             for action in ["dismiss", "trash"] {
