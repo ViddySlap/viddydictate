@@ -49,6 +49,49 @@ enum TrayStateMachineChecks {
             var run = Run(); body(&run); count += 1
             print("PASS tray sequence \(name)")
         }
+        sequence("K1 indefinite outage hides once, retains and recovers") { r in
+            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
+            check(r.state.listingUnavailable && r.state.displayed?.hasImage == true && r.state.rendered == nil, "outage retains pixels")
+            check(r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "one outage hide")
+            r.send(.listingFailed); check(r.effects.isEmpty, "repeat failure is quiet")
+            r.send(.validity(a,false)); check(r.state.displayed?.valid == true, "outage ignores invalidity")
+            r.send(.listingRecovered(displayedValid:true,pendingValid:nil))
+            check(r.state.rendered == a && !r.state.listingUnavailable, "valid recovery presents")
+        }
+        sequence("K2 invalid recovery retires once") { r in
+            r = Run(duration:0); r.arrive(); r.send(.listingFailed)
+            r.send(.listingRecovered(displayedValid:false,pendingValid:nil))
+            check(r.state.displayed == nil && r.effects.filter { $0 == .log("screenshot tray: retired (invalid)") }.count == 1, "invalid recovery retires once")
+            r.send(.listingRecovered(displayedValid:false,pendingValid:nil)); check(r.effects.isEmpty, "repeat recovery quiet")
+        }
+        sequence("K3 pending waits and both identities settle") { r in
+            for pendingValid in [true,false] {
+                r = Run(duration:0); r.arrive(); r.send(.holdBegan(.press)); r.arrive(b)
+                r.send(.listingFailed); r.send(.holdEnded(.press)); r.send(.layoutRequested)
+                check(r.state.displayed?.id == a && r.state.pending?.id == b && r.state.rendered == nil, "no outage promotion")
+                r.send(.listingRecovered(displayedValid:false,pendingValid:pendingValid))
+                check(r.state.pending == nil && r.state.displayed?.id == (pendingValid ? b : nil), "both recovery results applied")
+            }
+        }
+        sequence("K4 Show latest and reload during outage") { r in
+            r = Run(duration:0); r.arrive(); r.send(.listingFailed); r.send(.showLatest)
+            check(r.state.deferredLatest && r.state.rendered == nil, "latest deferred")
+            r.send(.reloadCompleted(a,r.state.reloadSerial,valid:false,hasImage:false))
+            check(r.state.displayed?.hasImage == true, "outage ignores reload")
+            r.send(.listingRecovered(displayedValid:true,pendingValid:nil))
+            check(r.state.rendered == a && !r.state.deferredLatest, "latest served after recovery")
+        }
+        sequence("K5 timed listing failure retains base retirement") { r in
+            r.arrive(); r.send(.listingFailed)
+            check(r.state.displayed == nil && !r.state.listingUnavailable, "timed retirement")
+            check(r.effects.filter { $0 == .log("screenshot tray: retired (listing-failed)") }.count == 1 && r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "one log per transition")
+        }
+        sequence("K6 Move listing failure retains base neutral tile") { r in
+            r = Run(duration:0); r.arrive(); r.move(); r.send(.listingFailed)
+            check(!r.state.listingUnavailable && r.state.displayed?.valid == false && r.effects.contains(.showTile), "Move base behavior")
+            check(r.effects.filter { $0 == .log("screenshot tray: hidden (listing-failed)") }.count == 1, "Move hide once")
+            r.send(.listingFailed); check(!r.effects.contains(.log("screenshot tray: hidden (listing-failed)")), "Move repeated failure quiet")
+        }
         sequence("WIGGLE1 click, drag, release, cancel held") { r in
             r.arrive(); r.send(.moveRequested(.thumbnail))
             check(r.effects.filter { $0 == .startWiggle }.count == 1, "entry starts once")

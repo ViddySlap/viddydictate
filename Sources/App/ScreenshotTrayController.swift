@@ -140,6 +140,7 @@ final class ScreenshotTrayController {
     }
     private func apply(_ effect: Machine.Effect) {
         switch effect {
+        case let .log(message): Log.write(message)
         case let .present(id, screenID):
             guard let item=items[id], let image=item.image,
                   let screen=availableScreens().first(where:{ self.screenID($0)==screenID }),
@@ -243,7 +244,7 @@ final class ScreenshotTrayController {
             }
             let image=decoded
             DispatchQueue.main.async { [weak self] in
-                guard let self,self.generation==epoch,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
+                guard let self,self.generation==epoch,!self.machine.listingUnavailable,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
                 let valid=self.valid(target)
                 if let image, valid { self.items[id]?.image=NSImage(cgImage:image,size:.zero) }
                 self.send(.reloadCompleted(id,token,valid:valid,hasImage:image != nil))
@@ -284,7 +285,13 @@ final class ScreenshotTrayController {
             guard let self, self.generation == token, Settings.screenshotTrayEnabled, reportedFolder == self.activeFolder else { return }
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
-            if ok { self.validateItems() } else { self.send(.listingFailed) }
+            if ok {
+                if self.machine.listingUnavailable {
+                    let observations=Machine.observeValidity(self.machine) { id in self.items[id].map { self.valid($0) } ?? false }
+                    self.send(.listingRecovered(displayedValid:self.machine.displayed.flatMap { observations[$0.id] },
+                                                pendingValid:self.machine.pending.flatMap { observations[$0.id] }))
+                } else { self.validateItems() }
+            } else { self.send(.listingFailed) }
         }
         watcher=w; w.start()
     }
@@ -408,7 +415,7 @@ final class ScreenshotTrayController {
             }
         }
         guard let start else { send(.moveCancelled(restore:true)); return }
-        if !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
+        if machine.listingUnavailable || !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
         moveDestination=nil
         updatePanelLevel(moving:true)
         panel.setFrame(start,display:true); panel.setMoving(true); panel.orderFrontRegardless()
