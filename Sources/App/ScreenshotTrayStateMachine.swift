@@ -50,6 +50,7 @@ enum ScreenshotTrayStateMachine {
         var deferredLayout = false
         var deferredLatest = false
         var listingUnavailable = false
+        var deferredRecovery = false
         var deferredShrink = false
         var expirySerial: UInt64 = 0
         var moveSerial: UInt64 = 0
@@ -152,6 +153,7 @@ enum ScreenshotTrayStateMachine {
             hide(.expired)
         }
         func retire(_ reason: Reason = .invalid) {
+            s.deferredRecovery = false
             s.reloadSerial += 1; s.reloading = nil
             s.hoverSerial += 1
             if let id = s.displayed?.id { log("retired", reason); effects.append(.retire(id)) }
@@ -209,6 +211,12 @@ enum ScreenshotTrayStateMachine {
         }
         func flush() {
             guard !s.listingUnavailable, s.move == nil, s.holds.isEmpty else { return }
+            if s.deferredRecovery {
+                s.deferredRecovery = false
+                // Settle the held display before a surviving pending item replaces it.
+                if s.displayed?.valid == false { retire() }
+                else if s.visible, s.pending?.valid == true, s.enabled { present() }
+            }
             if let pending = s.pending {
                 s.pending = nil
                 if pending.valid && s.enabled {
@@ -417,6 +425,7 @@ enum ScreenshotTrayStateMachine {
             if let pendingValid { s.pending?.valid = pendingValid }
             s.listingUnavailable = false
             s.reloadSerial += 1; s.reloading = nil
+            s.deferredRecovery = true
             flush()
         case .folderChanged:
             s.deferredLatest = false

@@ -153,6 +153,7 @@ final class ScreenshotTrayController {
             } else { panel.show(image:image,target:item.target,frame:frame,isRecording:item.isRecording) }
             presentedEnlarged=machine.enlarged
         case .hideTile:
+            if machine.listingUnavailable { panel.resetInteractions(); cancelStage() }
             panel.orderOut(nil)
             if !machine.visible { panel.clearDisplay() }
         case .showTile: panel.clearDisplay()
@@ -320,6 +321,7 @@ final class ScreenshotTrayController {
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
     private func validateItems() {
+        guard !machine.listingUnavailable else { return }
         let observations=Machine.observeValidity(machine) { id in
             items[id].map { valid($0) } ?? false
         }
@@ -348,6 +350,7 @@ final class ScreenshotTrayController {
         guard machine.enabled, machine.move == nil else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
+        guard !machine.listingUnavailable else { return }
         guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; return }
         switch action {
         case "open": NSWorkspace.shared.open(item.url)
@@ -466,7 +469,7 @@ final class ScreenshotTrayController {
             let staged=Self.makeStage(item,cancellation:cancellation)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.generation==epoch, self.stageToken==token, !cancellation.isCancelled,
-                      self.current?.id==item.id, self.machine.visible,
+                      self.current?.id==item.id, self.machine.visible, !self.machine.listingUnavailable,
                       let staged else {
                     if let staged { Self.discardStage(staged.copy.url) }
                     Log.write("screenshot tray: drag staging failed or superseded")
