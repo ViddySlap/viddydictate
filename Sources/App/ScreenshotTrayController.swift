@@ -49,7 +49,6 @@ final class ScreenshotTrayController {
     }
     var watchedFolder: URL? { activeFolder }
     private var lastCustomLocations = Settings.screenshotTrayCustomLocations
-    private var lastFolderPath = Settings.screenshotTrayFolderPath
     private var lastCorner = Settings.screenshotTrayCorner
     private var escapeMonitor: Any?
     private var globalEscapeMonitor: Any?
@@ -172,7 +171,6 @@ final class ScreenshotTrayController {
             if let outsideLocal { NSEvent.removeMonitor(outsideLocal) }; outsideLocal=nil
             if let outsideGlobal { NSEvent.removeMonitor(outsideGlobal) }; outsideGlobal=nil
             applyLevelFromSelection()
-            if panel.isVisible { Log.write("screenshot tray: hidden (move-ended)") }
             panel.setMoving(false); panel.orderOut(nil)
             validateItems()
             send(.moveEnded)
@@ -248,6 +246,7 @@ final class ScreenshotTrayController {
             let image=decoded
             DispatchQueue.main.async { [weak self] in
                 guard let self,self.generation==epoch,self.machine.reloading==token,self.machine.reloadSerial==token,self.machine.displayed?.id==id else { return }
+                guard !self.machine.listingUnavailable else { return }
                 let valid=self.valid(target)
                 if let image, valid { self.items[id]?.image=NSImage(cgImage:image,size:.zero) }
                 self.send(.reloadCompleted(id,token,valid:valid,hasImage:image != nil))
@@ -262,12 +261,11 @@ final class ScreenshotTrayController {
     }
     private func installWatcher(at url:URL) {
         if Machine.watcherTransition(installed:watcher?.folder,requested:url) == .replace {
-            if machine.displayed?.presentedDuration == 0 {
-                send(.listingFailed); watcher?.stop(); watcher=nil
-            } else { stop() }
+            watcher?.stop(); watcher=nil
         }
+        if Machine.resolvedFolderChanged(previous:activeFolder.map { ScreenshotFolder.realPath($0) },resolved:ScreenshotFolder.realPath(url)) { stop() }
         generation=UUID()
-        ScreenshotFolder.lastListingReadable=nil; activeFolder=url
+        ScreenshotFolder.lastListingReadable=nil; activeFolder=ScreenshotFolder.realPath(url)
         let token=generation, w=ScreenshotWatcher(folder:url)
         w.onImage={ [weak self] url,date,identity,image in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
@@ -279,9 +277,10 @@ final class ScreenshotTrayController {
         }
         w.onFolderChange={ [weak self] folder,retiring in
             guard let self, self.generation == token else { return }
+            let changed=Machine.resolvedFolderChanged(previous:self.activeFolder,resolved:folder)
             ScreenshotFolder.lastListingReadable=nil; self.activeFolder=folder
             if retiring {
-                self.send(self.machine.displayed?.presentedDuration == 0 ? .listingFailed : .folderChanged)
+                self.send(changed ? .folderChanged : .listingFailed)
                 self.panel.resetInteractions(); self.watermark.resetForFolderChange()
             }
         }
@@ -300,9 +299,6 @@ final class ScreenshotTrayController {
         watcher=w; w.start()
     }
     private func settingsChanged() {
-        if lastFolderPath != Settings.screenshotTrayFolderPath {
-            stop(); lastFolderPath=Settings.screenshotTrayFolderPath
-        }
         if lastCorner != Settings.screenshotTrayCorner {
             placementFailure=false; send(.positionChanged(custom:resolvedCustomScreen())); lastCorner=Settings.screenshotTrayCorner
             applyLevelFromSelection()
@@ -327,7 +323,19 @@ final class ScreenshotTrayController {
     private func valid(_ item:LiveItem) -> Bool { valid(item.target) }
     private func valid(_ item:ScreenshotTrayModel.GestureTarget) -> Bool { ScreenshotTrayModel.fileIdentity(at:item.url) == item.identity }
     private func validateItems(confirmedListing:Bool = false) {
-        if machine.displayed?.presentedDuration == 0, ScreenshotFolder.lastListingReadable != true { return }
+        if machine.displayed?.presentedDuration == 0 || machine.listingUnavailable {
+            if !confirmedListing {
+                // Cached success cannot authorize identity checks after an unmount.
+                // A fresh listing of this same folder must precede validation.
+                guard let folder=activeFolder,
+                      (try? FileManager.default.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil)) != nil else {
+                    send(.listingFailed); return
+                }
+            }
+            let observations=Machine.observeValidity(machine) { id in items[id].map { valid($0) } ?? false }
+            send(.listingValidated(observations))
+            return
+        }
         let observations=Machine.observeValidity(machine) { id in
             items[id].map { valid($0) } ?? false
         }
@@ -356,6 +364,8 @@ final class ScreenshotTrayController {
         guard machine.enabled, machine.move == nil else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
+        validateItems()
+        guard !machine.listingUnavailable else { return }
         guard valid(item) else { if action == "drag" { Log.write("screenshot tray: refused drag for missing or replaced item") }; if current?.id == id { retireCurrent() }; return }
         switch action {
         case "open": NSWorkspace.shared.open(item.url)
@@ -406,7 +416,7 @@ final class ScreenshotTrayController {
             ? NSWindow.Level(rawValue:Int(CGWindowLevelForKey(.dockWindow)) + 1) : .floating
     }
     private func beginMove(_ origin:Machine.Origin) {
-        moveRestSize=current.flatMap { machine.visible && machine.displayed?.valid == true ? $0.image : nil }
+        moveRestSize=current.flatMap { machine.canPresentItem ? $0.image : nil }
             .map { ScreenshotTrayModel.restSize(width:$0.size.width,height:$0.size.height) } ?? .init(width:72,height:72)
         var start: NSRect?
         if origin == .thumbnail, panel.isVisible, machine.visible, let rest=presentedRestFrame {
@@ -423,7 +433,7 @@ final class ScreenshotTrayController {
             }
         }
         guard let start else { send(.moveCancelled(restore:true)); return }
-        if !machine.visible || machine.displayed?.valid != true { panel.clearDisplay() }
+        if !machine.canPresentItem { panel.clearDisplay() }
         moveDestination=nil
         updatePanelLevel(moving:true)
         panel.setFrame(start,display:true); panel.setMoving(true); panel.orderFrontRegardless()

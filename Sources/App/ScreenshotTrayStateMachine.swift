@@ -61,6 +61,9 @@ enum ScreenshotTrayStateMachine {
             guard let displayed else { return nil }
             return customScreen ?? displayed.screen ?? main ?? screens.first
         }
+        var canPresentItem: Bool {
+            !listingUnavailable && visible && displayed?.valid == true && displayed?.hasImage == true
+        }
     }
     enum Action: Equatable {
         case arrival(Item)
@@ -77,6 +80,7 @@ enum ScreenshotTrayStateMachine {
         case settingsChanged(enabled: Bool, duration: TimeInterval, hover: Bool)
         case folderChanged, watchingDisabled, listingFailed, dismiss
         case validity(ItemID, Bool, confirmedListing: Bool = false)
+        case listingValidated([ItemID: Bool])
     }
     struct Event { let action: Action; let now: TimeInterval }
     enum Effect: Equatable {
@@ -97,6 +101,10 @@ enum ScreenshotTrayStateMachine {
     }
     static func watcherAdoption(previous: URL?, resolved: URL) -> (folder: URL, retiring: Bool) {
         (resolved, previous != nil)
+    }
+    // Inputs are resolved URLs, independent of automatic/custom setting spelling.
+    static func resolvedFolderChanged(previous: URL?, resolved: URL) -> Bool {
+        previous != nil && previous != resolved
     }
     static func resetWatcherEvidence<T>(watermark: inout ScreenshotTrayModel.Watermark, dragFacts: inout [UUID: T]) {
         watermark = .init()
@@ -178,6 +186,7 @@ enum ScreenshotTrayStateMachine {
         }
         func latest() {
             guard s.enabled else { s.deferredLatest = false; return }
+            guard !s.listingUnavailable else { s.deferredLatest = true; return }
             guard s.move == nil, s.holds.isEmpty else { s.deferredLatest = true; return }
             s.deferredLatest = false
             guard let item = s.displayed, item.valid else {
@@ -198,12 +207,12 @@ enum ScreenshotTrayStateMachine {
         }
         func flush() {
             guard s.move == nil, s.holds.isEmpty else { return }
+            guard !s.listingUnavailable else { hide("listing-failed"); return }
             if let pending = s.pending {
                 s.pending = nil
                 if pending.valid && s.enabled {
                     if let old = s.displayed?.id { effects.append(.log("screenshot tray: retired (replaced)")); effects.append(.retire(old)) }
                     s.displayed = pending
-                    s.listingUnavailable = false
                     let presentedDuration = s.duration
                     s.displayed?.presentedDuration = presentedDuration
                     s.deferredLatest = false
@@ -338,6 +347,7 @@ enum ScreenshotTrayStateMachine {
         case .showLatest: latest()
         case let .reloadCompleted(id, token, valid, hasImage):
             guard token == s.reloading, token == s.reloadSerial, s.displayed?.id == id, s.enabled else { break }
+            guard !s.listingUnavailable else { break }
             s.reloading = nil
             if !valid { retire(); break }
             // The completion carries a fresh main-thread identity check, newer
@@ -399,13 +409,23 @@ enum ScreenshotTrayStateMachine {
                 retire("listing-failed")
             }
         case .folderChanged:
+            s.listingUnavailable = false
             s.deferredLatest = false
             s.reloadSerial += 1; s.reloading = nil
             if let pending = s.pending { effects.append(.retire(pending.id)) }; s.pending = nil
             endMove(restore: false); retire("folder-changed")
         case .dismiss:
             if s.move == nil { retire("dismissed") }
+        case let .listingValidated(observations):
+            // Settle both identities before flush can promote a held arrival.
+            let needsFlush = s.listingUnavailable || s.displayed.map { observations[$0.id] != $0.valid || s.rendered != $0.id } == true
+            if let id = s.displayed?.id { s.displayed?.valid = observations[id] ?? false }
+            if let id = s.pending?.id { s.pending?.valid = observations[id] ?? false }
+            s.listingUnavailable = false
+            if s.displayed?.valid == false { hide("invalid") }
+            if needsFlush { flush() }
         case let .validity(id, valid, confirmedListing):
+            guard !s.listingUnavailable else { break }
             if s.displayed?.id == id { s.listingUnavailable = false }
             if s.displayed?.id == id { s.displayed?.valid = valid }
             if s.pending?.id == id { s.pending?.valid = valid }
