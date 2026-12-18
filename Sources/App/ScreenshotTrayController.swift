@@ -18,6 +18,9 @@ final class ScreenshotTrayController {
     }
     private var machine = Machine.State()
     private var items: [UUID: LiveItem] = [:]
+    private var recoveredOrigin: [UUID: UUID] = [:]
+    // Retirement prunes the map before recovery; keep the pending slot's ancestry.
+    private var resumeOrigin: UUID?
     private var resume: LiveItem?
     private var resumeListingSeen = false
     private var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
@@ -164,10 +167,11 @@ final class ScreenshotTrayController {
             panel.orderOut(nil)
             if !machine.visible { panel.clearDisplay() }
         case .showTile: panel.clearDisplay()
-        case let .rememberForResume(id): resume=items[id]; resumeListingSeen=false
+        case let .rememberForResume(id): resume=items[id]; resumeListingSeen=false; resumeOrigin=recoveredOrigin[id] ?? id
         case let .log(message): Log.write(message)
         case let .retire(id):
             items.removeValue(forKey:id)
+            recoveredOrigin.removeValue(forKey:id)
             if machine.rendered == nil { panel.clearDisplay() }
         case .cancelExpiry: expiryTimer?.invalidate(); expiryTimer=nil
         case let .startExpiry(token,seconds):
@@ -314,6 +318,7 @@ final class ScreenshotTrayController {
               retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,
               valid(retained) else { return false }
         let item=LiveItem(id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording)
+        recoveredOrigin[item.id] = recoveredOrigin[retained.id] ?? resumeOrigin ?? retained.id
         items[item.id]=item
         send(.arrival(.init(id:item.id,screen:screenUnderPointer().map { screenID($0) })))
         return true
@@ -554,7 +559,7 @@ final class ScreenshotTrayController {
                   final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
                   final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
                   self.cleanupLedger.markRequested(id) else { return }
-            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; self.resumeListingSeen=false; if let current=self.current, current.url == facts.target.url, current.identity == facts.target.identity { self.retireCurrent() } }
+            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; self.resumeListingSeen=false; if let current=self.current, current.id == id || (self.recoveredOrigin[current.id] == id && current.url == facts.target.url && current.identity == facts.target.identity) { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
     }

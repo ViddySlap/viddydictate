@@ -151,6 +151,7 @@ enum TrayStateMachineChecks {
             let forgetting=send.components(separatedBy:"        switch action {")[1]
             let captured=section("        if action == \"dismiss\" || action == \"trash\"", "        guard valid(item)")
             let validation=section("    private func validateItems() {", "    private func retireCurrent()")
+            check(source.contains("recoveredOrigin.removeValue(forKey:id)") && source.contains("resumeOrigin=recoveredOrigin[id] ?? id"), "R33 retirement prunes map after remembering ancestry")
             let cleanup=section("            do { try FileManager.default.trashItem(at:facts.target.url", "\n        }\n    }\n    private func scheduleRemoval")
             let fixture = """
             import Foundation
@@ -172,6 +173,7 @@ enum TrayStateMachineChecks {
             }
             final class Harness {
                 var machine = Machine.State(), items: [UUID:LiveItem] = [:], resume: LiveItem?
+                var recoveredOrigin: [UUID:UUID] = [:], resumeOrigin: UUID?
                 var resumeListingSeen = false
                 var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
                 var generation = UUID(), activeFolder: URL? = URL(fileURLWithPath:"/fixture",isDirectory:true)
@@ -193,8 +195,8 @@ enum TrayStateMachineChecks {
                     machine = next
                     for effect in effects {
                         switch effect {
-                        case let .rememberForResume(id): resume = items[id]; resumeListingSeen=false
-                        case let .retire(id): items[id] = nil
+                        case let .rememberForResume(id): resume = items[id]; resumeListingSeen=false; resumeOrigin=recoveredOrigin[id] ?? id
+                        case let .retire(id): items[id] = nil; recoveredOrigin.removeValue(forKey:id)
                         default: break
                         }
                     }
@@ -261,6 +263,24 @@ enum TrayStateMachineChecks {
             precondition(h.current == nil && h.resume == nil, "R6 delayed cleanup retires fresh ID of same file")
             h.recover(); h.tick()
             precondition(h.current == nil && h.reads == 5, "R6 Put Back cannot retain recovered cleanup target")
+            // Independent cleanup targets model an armed job while arrivals/recoveries run.
+            let ordinary = Harness()
+            ordinary.arrive(); let target = ordinary.current!
+            ordinary.listing(ordinary.activeFolder!,false)
+            ordinary.arrive(); let replacement = ordinary.current!
+            ordinary.cleanupTrash(id:target.id,url:target.url)
+            precondition(ordinary.current?.id == replacement.id && ordinary.machine.visible, "R33 ordinary same-file new ID survives cleanup")
+            let chain = Harness()
+            chain.arrive(); let root = chain.current!
+            chain.listing(chain.activeFolder!,false); chain.recover()
+            let first = chain.current!.id
+            precondition(chain.recoveredOrigin[first] == root.id)
+            chain.listing(chain.activeFolder!,false)
+            precondition(chain.recoveredOrigin[first] == nil, "R33 retirement prunes origin entry")
+            chain.recover()
+            precondition(chain.current!.id != first && chain.recoveredOrigin[chain.current!.id] == root.id, "R33 chained recovery retains original target")
+            chain.cleanupTrash(id:root.id,url:root.url)
+            precondition(chain.current == nil && chain.resume == nil && !chain.resumeListingSeen && chain.recoveredOrigin.isEmpty, "R33 cleanup retires last chained recovery and prunes map")
             for action in ["dismiss", "trash"] {
                 h.arrive(); let captured = h.current!
                 h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false); h.recover()
