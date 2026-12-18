@@ -124,28 +124,30 @@ enum TrayStateMachineChecks {
                 return tail[1].components(separatedBy:end)[0]
             }
             let send=section("private func send(", "events.append")
-            check(send.contains("case .arrival, .dismiss, .showLatest, .moveRequested, .folderChanged, .watchingDisabled:\n            resume=nil"), "clear before reducing every forgetting action")
-            check(send.contains("if !enabled || machine.duration != max(0,duration) { resume=nil }"), "disable and duration edits clear before reduction")
-            check(section("func stop()", "send(.folderChanged)").contains("resume=nil"), "stop clears before watcher replacement")
-            check(section("func showLatest()", "validateItems()").contains("resume=nil"), "Show latest clears before validation")
-            check(section("private func arrived(", "guard Settings").contains("resume=nil"), "new arrival clears before admission")
-            check(section("private func perform(", "guard machine.enabled").contains("if action == \"dismiss\" || action == \"trash\" { resume=nil }"), "explicit Dismiss and Trash clear before acting")
-            check(section("private func settingsChanged()", "if lastCorner").contains("machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil }"), "settings clear before other effects")
+            check(send.contains("case .arrival, .dismiss, .showLatest, .moveRequested, .folderChanged, .watchingDisabled:\n            resume=nil; resumeListingSeen=false"), "clear before reducing every forgetting action")
+            check(send.contains("if !enabled || machine.duration != max(0,duration) { resume=nil; resumeListingSeen=false }"), "disable and duration edits clear before reduction")
+            check(section("func stop()", "send(.folderChanged)").contains("resume=nil; resumeListingSeen=false"), "stop clears before watcher replacement")
+            check(section("func showLatest()", "validateItems()").contains("resume=nil; resumeListingSeen=false"), "Show latest clears before validation")
+            check(section("private func arrived(", "guard Settings").contains("resume=nil; resumeListingSeen=false"), "new arrival clears before admission")
+            check(section("private func perform(", "guard machine.enabled").contains("if action == \"dismiss\" || action == \"trash\" { resume=nil; resumeListingSeen=false }"), "explicit Dismiss and Trash clear before acting")
+            check(section("private func settingsChanged()", "if lastCorner").contains("machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil; resumeListingSeen=false }"), "settings clear before other effects")
             let listing=section("w.onListing=", "watcher=w")
             let guardEnd=listing.range(of:"reportedFolder == self.activeFolder else { return }")!.upperBound
             let take=listing.range(of:"if self.tryResume() { return }")!
             check(guardEnd < take.lowerBound && listing[..<take.lowerBound].contains("if ok {"), "resume only after base guards and successful listing")
             let recovery=section("    private func tryResume() -> Bool {", "    private func settingsChanged()")
             let checks=recovery.components(separatedBy:"let item=LiveItem")[0]
-            check(checks.contains("machine.holds.isEmpty, machine.move == nil, let retained=resume") && checks.contains("resume=nil") && checks.contains("Settings.screenshotTrayDurationSeconds == 0,") && checks.contains("retained.image != nil,") && checks.contains("retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,") && checks.contains("valid(retained)"), "take and check holds, Move, duration, pixels, folder and identity before arrival")
+            check(checks.contains("machine.holds.isEmpty, machine.move == nil, let retained=resume") && checks.contains("resume=nil; resumeListingSeen=false") && checks.contains("Settings.screenshotTrayDurationSeconds == 0,") && checks.contains("retained.image != nil,") && checks.contains("retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,") && checks.contains("valid(retained)"), "take and check holds, Move, duration, pixels, folder and identity before arrival")
             check(recovery.contains("id:UUID(),url:retained.url,identity:retained.identity,image:retained.image,isRecording:retained.isRecording") && recovery.contains("items[item.id]=item") && recovery.contains("send(.arrival(.init(id:item.id,screen:screenUnderPointer().map { screenID($0) })))"), "fresh item uses retained payload and normal arrival screen")
             check(!recovery.contains("watermark") && recovery.components(separatedBy:"valid(").count == 2, "no watermark admission and exactly one recovery identity check")
-            check(source.contains("case let .rememberForResume(id): resume=items[id]") && source.contains("case let .log(message): Log.write(message)"), "copy before removal and route reducer logs")
+            check(source.contains("case let .rememberForResume(id): resume=items[id]; resumeListingSeen=false") && source.contains("case let .log(message): Log.write(message)"), "copy before removal and route reducer logs")
             // Compile production listing/tick callbacks, recovery, forgetting and validation
             // with counted file-identity/Trash adapters. Do not truncate before validation:
             // that tail caused the duplicate read in the original R6 blind spot.
             let callback=section("w.onListing=", "\n        watcher=w")
             let tick=section("w.onTick=", "        w.onListing=")
+            check(listing.contains("if self.resume != nil { self.resumeListingSeen=true }\n                if self.tryResume()"), "successful listing records pending recovery before trying it")
+            check(tick.contains("if self.resumeListingSeen, self.tryResume() { return }") && !tick.contains("lastListingReadable"), "tick uses retained successful listing evidence")
             let forgetting=send.components(separatedBy:"        switch action {")[1]
             let captured=section("        if action == \"dismiss\" || action == \"trash\"", "        guard valid(item)")
             let validation=section("    private func validateItems() {", "    private func retireCurrent()")
@@ -170,6 +172,7 @@ enum TrayStateMachineChecks {
             }
             final class Harness {
                 var machine = Machine.State(), items: [UUID:LiveItem] = [:], resume: LiveItem?
+                var resumeListingSeen = false
                 var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
                 var generation = UUID(), activeFolder: URL? = URL(fileURLWithPath:"/fixture",isDirectory:true)
                 var onFolderStatus: ((Bool)->Void)?, reads = 0, identityValid = true
@@ -190,7 +193,7 @@ enum TrayStateMachineChecks {
                     machine = next
                     for effect in effects {
                         switch effect {
-                        case let .rememberForResume(id): resume = items[id]
+                        case let .rememberForResume(id): resume = items[id]; resumeListingSeen=false
                         case let .retire(id): items[id] = nil
                         default: break
                         }
@@ -235,8 +238,10 @@ enum TrayStateMachineChecks {
             h.arrive(); h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false)
             let held = h.resume!.id
             h.recover(); precondition(h.resume?.id == held && h.current == nil && h.machine.pending == nil, "R6 hold preserves slot without queuing")
+            h.listing(h.activeFolder!,false)
+            precondition(ScreenshotFolder.lastListingReadable == false && h.resumeListingSeen && h.reads == 3, "R6 second failure preserves successful listing evidence during hold")
             h.send(.holdEnded(.menu)); h.tick()
-            precondition(h.current != nil && h.resume == nil && h.reads == 4, "R6 held good listing recovers on next tick after release")
+            precondition(h.current != nil && h.current!.id != held && h.resume == nil && !h.resumeListingSeen && h.reads == 4, "R6 failure-success-failure hold restores fresh ID on first tick with one identity read")
             h.listing(h.activeFolder!,false); h.send(.moveRequested(.settings(1)))
             precondition(h.machine.move != nil && h.resume == nil, "R6 Move starts through production forgetting logic")
             h.recover(); h.tick()
@@ -259,9 +264,11 @@ enum TrayStateMachineChecks {
             for action in ["dismiss", "trash"] {
                 h.arrive(); let captured = h.current!
                 h.send(.holdBegan(.menu)); h.listing(h.activeFolder!,false); h.recover()
+                h.listing(h.activeFolder!,false)
+                precondition(h.resumeListingSeen && h.reads == 5, "R6 captured action follows failure-success-failure without reads")
                 h.capturedAction(action,item:captured)
                 h.send(.holdEnded(.menu)); h.tick(); h.recover()
-                precondition(h.current == nil && h.resume == nil && h.reads == 5, "R6 captured action cancels held recovery")
+                precondition(h.current == nil && h.machine.pending == nil && h.resume == nil && !h.resumeListingSeen && h.reads == 5, "R6 captured Dismiss or Trash cancels held recovery without reads or arrival")
             }
             h.arrive(); h.send(.displaysChanged([],main:nil,custom:nil))
             h.listing(h.activeFolder!,false); h.recover()

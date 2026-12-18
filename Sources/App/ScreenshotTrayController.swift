@@ -19,6 +19,7 @@ final class ScreenshotTrayController {
     private var machine = Machine.State()
     private var items: [UUID: LiveItem] = [:]
     private var resume: LiveItem?
+    private var resumeListingSeen = false
     private var current: LiveItem? { machine.displayed.flatMap { items[$0.id] } }
     // This queue serializes effects that synchronously call back (Settings/NSMenu).
     private var events: [Machine.Event] = []
@@ -127,9 +128,9 @@ final class ScreenshotTrayController {
         dispatchPrecondition(condition:.onQueue(.main))
         switch action {
         case .arrival, .dismiss, .showLatest, .moveRequested, .folderChanged, .watchingDisabled:
-            resume=nil
+            resume=nil; resumeListingSeen=false
         case let .settingsChanged(enabled,duration,_):
-            if !enabled || machine.duration != max(0,duration) { resume=nil }
+            if !enabled || machine.duration != max(0,duration) { resume=nil; resumeListingSeen=false }
         default: break
         }
         events.append(.init(action:action,now:ProcessInfo.processInfo.systemUptime))
@@ -163,7 +164,7 @@ final class ScreenshotTrayController {
             panel.orderOut(nil)
             if !machine.visible { panel.clearDisplay() }
         case .showTile: panel.clearDisplay()
-        case let .rememberForResume(id): resume=items[id]
+        case let .rememberForResume(id): resume=items[id]; resumeListingSeen=false
         case let .log(message): Log.write(message)
         case let .retire(id):
             items.removeValue(forKey:id)
@@ -213,7 +214,7 @@ final class ScreenshotTrayController {
     func cancelPendingCleanupForTermination() { send(.folderChanged); cancelStage(); cleanupLedger.cancelAll(); dragFacts.removeAll() }
     func stop() {
         dispatchPrecondition(condition:.onQueue(.main))
-        resume=nil
+        resume=nil; resumeListingSeen=false
         send(.folderChanged)
         generation=UUID(); cleanupLedger.cancelAll(); panel.resetInteractions(); watcher?.stop(); watcher=nil
         Machine.resetWatcherEvidence(watermark:&watermark,dragFacts:&dragFacts)
@@ -239,7 +240,7 @@ final class ScreenshotTrayController {
         }
         if Machine.watcherTransition(installed:watcher?.folder,requested:resolved) != .unchanged { installWatcher(at:resolved) }
     }
-    func showLatest() { resume=nil; validateItems(); send(.showLatest) }
+    func showLatest() { resume=nil; resumeListingSeen=false; validateItems(); send(.showLatest) }
     private func reload(id:UUID,token:UInt64) {
         guard let item=items[id] else { return }
         let target=item.target, isRecording=item.isRecording, epoch=generation
@@ -290,7 +291,7 @@ final class ScreenshotTrayController {
         w.onTick={ [weak self] in
             guard let self, self.generation == token, Settings.screenshotTrayEnabled else { return }
             self.sync()
-            if ScreenshotFolder.lastListingReadable == true, self.tryResume() { return }
+            if self.resumeListingSeen, self.tryResume() { return }
             self.validateItems()
         }
         w.onListing={ [weak self] reportedFolder,ok in
@@ -298,6 +299,7 @@ final class ScreenshotTrayController {
             ScreenshotFolder.lastListingReadable=ok; self.onFolderStatus?(ok)
             NotificationCenter.default.post(name:Notification.Name("VDScreenshotFolderStatus"),object:nil,userInfo:["readable":ok])
             if ok {
+                if self.resume != nil { self.resumeListingSeen=true }
                 if self.tryResume() { return }
                 self.validateItems()
             } else { self.send(.listingFailed) }
@@ -306,7 +308,7 @@ final class ScreenshotTrayController {
     }
     private func tryResume() -> Bool {
         guard machine.holds.isEmpty, machine.move == nil, let retained=resume else { return false }
-        resume=nil
+        resume=nil; resumeListingSeen=false
         guard Settings.screenshotTrayDurationSeconds == 0,
               retained.image != nil,
               retained.url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,
@@ -317,7 +319,7 @@ final class ScreenshotTrayController {
         return true
     }
     private func settingsChanged() {
-        if !Settings.screenshotTrayEnabled || machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil }
+        if !Settings.screenshotTrayEnabled || machine.duration != TimeInterval(Settings.screenshotTrayDurationSeconds) { resume=nil; resumeListingSeen=false }
         if lastCorner != Settings.screenshotTrayCorner {
             placementFailure=false; send(.positionChanged(custom:resolvedCustomScreen())); lastCorner=Settings.screenshotTrayCorner
             applyLevelFromSelection()
@@ -333,7 +335,7 @@ final class ScreenshotTrayController {
         updatePlacementStatus()
     }
     private func arrived(url:URL,date:Date,identity:ScreenshotTrayModel.FileIdentity,image:CGImage,isRecording:Bool) {
-        resume=nil
+        resume=nil; resumeListingSeen=false
         guard Settings.screenshotTrayEnabled, url.deletingLastPathComponent().standardizedFileURL == activeFolder?.standardizedFileURL,
               watermark.admit(birth:date,name:url.lastPathComponent) else { return }
         let item=LiveItem(id:UUID(),url:url,identity:identity,image:NSImage(cgImage:image,size:.zero),isRecording:isRecording)
@@ -368,7 +370,7 @@ final class ScreenshotTrayController {
     private func screenUnderPointer()->NSScreen? { let p=NSEvent.mouseLocation; return availableScreens().first(where:{$0.frame.contains(p)}) ?? mainScreen() }
     private func perform(_ action:String,target item:ScreenshotTrayModel.GestureTarget) {
         dispatchPrecondition(condition:.onQueue(.main))
-        if action == "dismiss" || action == "trash" { resume=nil }
+        if action == "dismiss" || action == "trash" { resume=nil; resumeListingSeen=false }
         guard machine.enabled, machine.move == nil else { return }
         let id=item.id
         if action == "dismiss" { if current?.id == id { retireCurrent() }; return }
@@ -552,7 +554,7 @@ final class ScreenshotTrayController {
                   final.identity.inode==facts.copy.before.identity.inode,final.identity.birth==facts.copy.before.identity.birth,
                   final.size==facts.copy.before.size,final.modified==facts.copy.before.modified,
                   self.cleanupLedger.markRequested(id) else { return }
-            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; if let current=self.current, current.url == facts.target.url, current.identity == facts.target.identity { self.retireCurrent() } }
+            do { try FileManager.default.trashItem(at:facts.target.url,resultingItemURL:nil); self.resume=nil; self.resumeListingSeen=false; if let current=self.current, current.url == facts.target.url, current.identity == facts.target.identity { self.retireCurrent() } }
             catch { Log.write("screenshot tray: automatic cleanup could not move item to Trash") }
         }
     }
