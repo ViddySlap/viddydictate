@@ -116,7 +116,7 @@ enum TrayStateMachineChecks {
             check(r.effects.contains(.rememberForResume(a)) && r.effects.contains(.retire(a)), "unrendered visible item remembers before base retirement")
         }
         sequence("R6 controller resume clearing and guarded fresh arrival source contract") { _ in
-            let root=URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+            let root=[URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent(),URL(fileURLWithPath:FileManager.default.currentDirectoryPath)].first { FileManager.default.fileExists(atPath:$0.appendingPathComponent("Sources/App/ScreenshotTrayController.swift").path) } ?? URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
             let source=try! String(contentsOf:root.appendingPathComponent("Sources/App/ScreenshotTrayController.swift"),encoding:.utf8)
             func section(_ start:String, _ end:String) -> String {
                 let tail=source.components(separatedBy:start)
@@ -333,7 +333,7 @@ enum TrayStateMachineChecks {
             let main=scratch.appendingPathComponent("main.swift"), executable=scratch.appendingPathComponent("resume-check")
             try! fixture.write(to:main,atomically:true,encoding:.utf8)
             let compiler=Process()
-            compiler.executableURL=URL(fileURLWithPath:"/home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc")
+            compiler.executableURL=URL(fileURLWithPath:ProcessInfo.processInfo.environment["SWIFTC"] ?? (["/home/viddyslap/.local/swift-6.4.2/usr/bin/swiftc","/usr/bin/swiftc"].first { FileManager.default.isExecutableFile(atPath:$0) } ?? "/usr/bin/swiftc"))
             compiler.arguments=[root.appendingPathComponent("Sources/App/ScreenshotTrayStateMachine.swift").path,main.path,"-o",executable.path]
             try! compiler.run(); compiler.waitUntilExit()
             check(compiler.terminationStatus == 0, "R6 production callback fixture compiles")
